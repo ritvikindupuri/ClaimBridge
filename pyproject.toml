@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claimbridge"
+version = "0.1.0"
+description = "Okta-to-Kubernetes identity access-path auditor and cross-layer log correlator"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{ name = "Ritvik Indupuri" }]
+dependencies = [
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.2.0"]
+sigma = [
+    "pysigma>=0.11.0",
+    "pysigma-backend-splunk>=1.0.0",
+    "pysigma-backend-kusto>=0.4.0",
+]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+claimbridge = "claimbridge.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["claimbridge*"]
+
+[tool.setuptools.package-data]
+claimbridge = ["web/*", "web/assets/*"]
