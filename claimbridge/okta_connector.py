@@ -116,7 +116,7 @@ class OktaClient:
         known_ids = {u.get("id") for u in raw_users}
         for status in ("DEPROVISIONED", "SUSPENDED"):
             extra = self._optional(
-                f"/api/v1/users?limit=200&filter={urllib.parse.quote(f'status eq "{status}"')}",
+                "/api/v1/users?limit=200&filter=" + urllib.parse.quote('status eq "' + status + '"'),
                 f"users[{status}]",
             )
             for u in extra:
