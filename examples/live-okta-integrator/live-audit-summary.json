@@ -1,6 +1,6 @@
 {
   "organization": "Live: integrator-4615973",
-  "updated_at": "2026-12-29T16:34:08.742259+00:00",
+  "updated_at": "2026-12-29T17:08:40.995386+00:00",
   "window_minutes": 30,
   "counts": {
     "users": 9,
@@ -13,6 +13,10 @@
     "privileged_users_without_fido2": 7,
     "findings": 10,
     "incidents": 13,
+    "unresolved_incidents": 13,
+    "resolved_incidents": 0,
+    "unresolved_findings": 10,
+    "resolved_findings": 0,
     "detections_total": 8,
     "detections_validated": 8
   },
@@ -44,18 +48,32 @@
     "medium": 0,
     "low": 0
   },
+  "unresolved_incidents_by_severity": {
+    "critical": 6,
+    "high": 7,
+    "medium": 0,
+    "low": 0
+  },
+  "unresolved_findings_by_severity": {
+    "critical": 5,
+    "high": 5,
+    "medium": 0,
+    "low": 0
+  },
   "cluster_risk": {
     "claimbridge-live": {
       "paths": 13,
       "privileged_paths": 9,
       "findings": 9,
-      "incidents": 13
+      "incidents": 13,
+      "unresolved_incidents": 13,
+      "unresolved_findings": 9
     }
   },
   "audit_chain": {
     "valid": true,
-    "entries": 6,
-    "head_hash": "4e0bf8974f799f0be6a3f941d6df5736afa1b84e89c36cb6cafbfe02446c1a1f"
+    "entries": 7,
+    "head_hash": "486e5a974bd16ff1f08222b71ed2934b0df548ca2e521c76566db47c302ee4f8"
   },
   "live_meta": {
     "source": "okta_live_api",
@@ -109,15 +127,22 @@
       "id": "CB-SIG-004",
       "title": "Okta OIDC Authorization Server Claim Modified",
       "layer": "okta",
-      "matches": 0,
-      "subjects": []
+      "matches": 2,
+      "subjects": [
+        "admin@example"
+      ]
     },
     {
       "id": "CB-SIG-005",
       "title": "Kubernetes Pod Exec by OIDC User",
       "layer": "kubernetes",
-      "matches": 0,
-      "subjects": []
+      "matches": 5,
+      "subjects": [
+        "oidc:alex.rivera@mail.grokbot.com",
+        "oidc:casey.morgan@mail.grokbot.com",
+        "oidc:jordan.lee@mail.grokbot.com",
+        "oidc:riley.nguyen@mail.grokbot.com"
+      ]
     },
     {
       "id": "CB-SIG-006",

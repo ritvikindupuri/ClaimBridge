@@ -27,6 +27,10 @@ interface Summary {
     privileged_users_without_fido2: number;
     findings: number;
     incidents: number;
+    unresolved_incidents?: number;
+    resolved_incidents?: number;
+    unresolved_findings?: number;
+    resolved_findings?: number;
     detections_total: number;
     detections_validated: number;
   };
@@ -34,7 +38,9 @@ interface Summary {
   capabilities: Record<string, number>;
   findings_by_severity: Record<string, number>;
   incidents_by_severity: Record<string, number>;
-  cluster_risk: Record<string, { paths: number; privileged_paths: number; findings: number; incidents: number }>;
+  unresolved_incidents_by_severity?: Record<string, number>;
+  unresolved_findings_by_severity?: Record<string, number>;
+  cluster_risk: Record<string, { paths: number; privileged_paths: number; findings: number; incidents: number; unresolved_incidents?: number; unresolved_findings?: number }>;
   audit_chain: { valid: boolean; entries: number; head_hash?: string };
 }
 
@@ -70,7 +76,16 @@ interface AccessPath {
   okta_recommendation: string;
 }
 
+interface Verification {
+  checked_at: string;
+  result: "fixed" | "still_present" | "error";
+  message: string;
+  checked: { source: string; detail: string }[];
+}
+
 interface PostureFinding {
+  status?: string;
+  verification?: Partial<Verification>;
   id: string;
   category: string;
   severity: string;
@@ -93,6 +108,7 @@ interface TimelineEvent {
 }
 
 interface Incident {
+  verification?: Partial<Verification>;
   id: string;
   rule_id: string;
   title: string;
@@ -144,6 +160,31 @@ function mfaBadge(posture: string) {
   return { text: "No MFA", cls: "bg-rose-50 text-rose-700 border-rose-200" };
 }
 
+function VerificationEvidence({ verification }: { verification?: Partial<Verification> }) {
+  if (!verification || !verification.checked_at) return null;
+  const fixed = verification.result === "fixed";
+  const error = verification.result === "error";
+  const color = fixed
+    ? "border-teal-200 bg-teal-50 text-teal-900"
+    : error
+      ? "border-rose-200 bg-rose-50 text-rose-800"
+      : "border-amber-200 bg-amber-50 text-amber-900";
+  return (
+    <div role="status" className={`mt-3 rounded-lg border p-3 text-xs ${color}`}>
+        <p className="font-semibold">{fixed ? "Fix verified" : error ? "Verification unavailable" : "Still open"}</p>
+        <p className="mt-1">{verification.message}</p>
+        <p className="mt-1 opacity-80">Checked {new Date(verification.checked_at).toLocaleString()}</p>
+        {(verification.checked || []).length > 0 && (
+          <ul className="mt-1 list-disc space-y-0.5 pl-4 opacity-80">
+            {(verification.checked || []).map((c, idx) => (
+              <li key={idx}>{c.source}: {c.detail}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+  );
+}
+
 export default function App() {
   const [tab, setTab] = useState<Tab>("overview");
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -153,6 +194,8 @@ export default function App() {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [detections, setDetections] = useState<Detection[]>([]);
   const [busy, setBusy] = useState(false);
+  const [statusError, setStatusError] = useState("");
+  const [verifying, setVerifying] = useState("");
 
   // Filters & selections
   const [riskFilter, setRiskFilter] = useState("all");
@@ -188,9 +231,14 @@ export default function App() {
     setFindings(fi.findings || []);
     setIncidents(inc.incidents || []);
     setDetections(det.detections || []);
-    if (!selectedIncident && (inc.incidents || []).length > 0) {
-      setSelectedIncident(inc.incidents[0]);
-    }
+    setSelectedIncident((current: Incident | null) => {
+      const list: Incident[] = inc.incidents || [];
+      if (current) {
+        const updated = list.find((i) => i.id === current.id);
+        if (updated) return updated;
+      }
+      return list.length > 0 ? list[0] : null;
+    });
     if (!selectedRule && (det.detections || []).length > 0) {
       setSelectedRule(det.detections[0]);
     }
@@ -212,6 +260,7 @@ export default function App() {
 
   function switchWorkspace(name: string) {
     setWorkspace(name);
+    setStatusError("");
     setSelectedPath(null);
     setSelectedIncident(null);
     setChat([]);
@@ -232,14 +281,49 @@ export default function App() {
   }
 
   async function updateStatus(id: string, status: string) {
-    await fetch(withWorkspace(`/api/incidents/${id}/status`), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    await refreshAll();
-    if (selectedIncident && selectedIncident.id === id) {
-      setSelectedIncident({ ...selectedIncident, status });
+    const key = `incident:${id}`;
+    setStatusError("");
+    setVerifying(key);
+    try {
+      const verify = status === "resolved";
+      const endpoint = verify
+        ? `/api/incidents/${encodeURIComponent(id)}/verify`
+        : `/api/incidents/${encodeURIComponent(id)}/status`;
+      const res = await fetch(withWorkspace(endpoint), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(verify ? {} : { status }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || "The incident could not be updated.");
+      }
+      await refreshAll();
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : "The incident could not be updated.");
+    } finally {
+      setVerifying("");
+    }
+  }
+
+  async function verifyFinding(id: string) {
+    setStatusError("");
+    setVerifying(`finding:${id}`);
+    try {
+      const res = await fetch(withWorkspace(`/api/findings/${encodeURIComponent(id)}/verify`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || "The finding could not be verified.");
+      }
+      await refreshAll();
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : "The finding could not be verified.");
+    } finally {
+      setVerifying("");
     }
   }
 
@@ -321,13 +405,6 @@ export default function App() {
             >
               {busy ? "Running..." : "Re-run Audit"}
             </button>
-            <button
-              onClick={() => runAction("/api/demo/load")}
-              disabled={busy}
-              className="rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
-            >
-              Reset Demo
-            </button>
           </div>
         </div>
 
@@ -338,7 +415,7 @@ export default function App() {
               [
                 { id: "overview", label: "Overview", icon: Activity },
                 { id: "paths", label: `Access Paths (${paths.length})`, icon: GitBranch },
-                { id: "incidents", label: `Correlated Incidents (${incidents.length})`, icon: ShieldAlert },
+                { id: "incidents", label: `Correlated Incidents (${c?.unresolved_incidents ?? incidents.length})`, icon: ShieldAlert },
                 { id: "detections", label: `Detections (${detections.length})`, icon: ShieldCheck },
                 { id: "assistant", label: "Assistant", icon: MessageSquare },
               ] as const
@@ -393,11 +470,13 @@ export default function App() {
               <div className="rounded-xl border border-slate-200 bg-white p-5">
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Correlated Incidents</p>
                 <div className="mt-2 flex items-baseline justify-between">
-                  <span className="text-3xl font-semibold text-amber-700">{c.incidents}</span>
+                  <span className="text-3xl font-semibold text-amber-700">{c.unresolved_incidents ?? c.incidents}</span>
                   <span className="text-xs font-medium text-slate-600">{summary.window_minutes} min window</span>
                 </div>
                 <p className="mt-1.5 text-xs text-slate-500">
-                  Joined from {c.okta_logs} Okta &amp; {c.k8s_logs} K8s audit events
+                  {(c.resolved_incidents ?? 0) > 0
+                    ? `${c.resolved_incidents} verified resolved of ${c.incidents} total`
+                    : <>Joined from {c.okta_logs} Okta &amp; {c.k8s_logs} K8s audit events</>}
                 </p>
               </div>
 
@@ -442,8 +521,8 @@ export default function App() {
                   Posture audit findings vs. active cross-layer log correlations
                 </p>
                 <SeverityBreakdownChart
-                  findings={summary.findings_by_severity}
-                  incidents={summary.incidents_by_severity}
+                  findings={summary.unresolved_findings_by_severity ?? summary.findings_by_severity}
+                  incidents={summary.unresolved_incidents_by_severity ?? summary.incidents_by_severity}
                 />
               </div>
 
@@ -464,16 +543,16 @@ export default function App() {
                       <div className="mt-2.5 grid grid-cols-3 gap-3 text-xs">
                         <div>
                           <span className="text-slate-500">Posture Findings</span>
-                          <p className="mt-0.5 font-mono text-sm font-semibold text-slate-900">{stats.findings}</p>
+                          <p className="mt-0.5 font-mono text-sm font-semibold text-slate-900">{stats.unresolved_findings ?? stats.findings}</p>
                         </div>
                         <div>
                           <span className="text-slate-500">Correlated Alerts</span>
-                          <p className="mt-0.5 font-mono text-sm font-semibold text-rose-700">{stats.incidents}</p>
+                          <p className="mt-0.5 font-mono text-sm font-semibold text-rose-700">{stats.unresolved_incidents ?? stats.incidents}</p>
                         </div>
                         <div>
                           <span className="text-slate-500">Status</span>
                           <p className="mt-0.5 font-medium text-amber-700">
-                            {stats.incidents > 0 ? "Active Alerts" : "Posture Review"}
+                            {(stats.unresolved_incidents ?? stats.incidents) > 0 ? "Active Alerts" : "Posture Review"}
                           </p>
                         </div>
                       </div>
@@ -617,6 +696,10 @@ export default function App() {
                             <div className="text-xs text-slate-500">
                               {p.role_name} ({p.namespace})
                             </div>
+                            <div className="mt-1 text-[11px] leading-4 text-slate-500 break-words" title={p.binding_kind + "/" + p.binding_name}>
+                              <div>{p.binding_kind}</div>
+                              <div className="font-mono text-slate-700">{p.binding_name}</div>
+                            </div>
                           </td>
                           <td className="px-5 py-3.5">
                             <div className="flex flex-wrap gap-1">
@@ -666,19 +749,35 @@ export default function App() {
 
             {/* Posture Findings Summary */}
             <div className="rounded-xl border border-slate-200 bg-white p-6">
-              <h3 className="text-sm font-semibold text-slate-900">Posture Audit Findings ({findings.length})</h3>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Posture Audit Findings ({findings.filter((f) => f.status !== "resolved").length} open)
+              </h3>
+              {findings.some((f) => f.status === "resolved") && (
+                <p className="mt-1 text-xs text-slate-500">{findings.filter((f) => f.status === "resolved").length} resolved after live verification</p>
+              )}
+              {statusError && <p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{statusError}</p>}
               <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
                 {findings.map((f) => (
-                  <div key={f.id} className="rounded-lg border border-slate-200 p-4">
+                  <div key={f.id} className={`rounded-lg border p-4 ${f.status === "resolved" ? "border-teal-200 bg-teal-50/30" : "border-slate-200"}`}>
                     <div className="flex items-center justify-between gap-2">
-                      <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase ${sevBadge(f.severity)}`}>
-                        {f.severity}
+                      <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase ${f.status === "resolved" ? "border-teal-200 bg-teal-50 text-teal-800" : sevBadge(f.severity)}`}>
+                        {f.status === "resolved" ? "resolved" : f.severity}
                       </span>
                       <span className="font-mono text-xs text-slate-400">{f.category}</span>
                     </div>
                     <h4 className="mt-2 text-sm font-semibold text-slate-900">{f.title}</h4>
                     <p className="mt-1 text-xs text-slate-600">{f.description}</p>
                     <p className="mt-2 text-xs font-medium text-teal-800">Fix: {f.remediation}</p>
+                    <VerificationEvidence verification={f.verification} />
+                    <div className="mt-3">
+                      <button
+                        onClick={() => verifyFinding(f.id)}
+                        disabled={Boolean(verifying) || busy}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        {verifying === `finding:${f.id}` ? "Verifying..." : f.status === "resolved" ? "Verify again" : "Verify fix"}
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -690,6 +789,14 @@ export default function App() {
         {tab === "incidents" && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <div className="space-y-3 lg:col-span-5">
+              <p className="text-xs text-slate-500">
+                {incidents.filter((i) => i.status !== "resolved").length} unresolved &bull; {incidents.filter((i) => i.status === "resolved").length} resolved
+              </p>
+              {statusError && (
+                <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {statusError}
+                </p>
+              )}
               {incidents.map((inc) => (
                 <button
                   key={inc.id}
@@ -737,22 +844,28 @@ export default function App() {
                       <h2 className="mt-2 text-base font-semibold text-slate-900">{selectedIncident.title}</h2>
                       <p className="mt-1 text-xs text-slate-600">{selectedIncident.summary}</p>
                     </div>
-                    <div className="flex gap-2">
-                      <button
-                        onClick={() => updateStatus(selectedIncident.id, "acknowledged")}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        Acknowledge
-                      </button>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-medium capitalize text-slate-500">{selectedIncident.status}</span>
+                      {selectedIncident.status !== "resolved" && (
+                        <button
+                          onClick={() => updateStatus(selectedIncident.id, "acknowledged")}
+                          disabled={Boolean(verifying) || busy || selectedIncident.status === "acknowledged"}
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          Acknowledge
+                        </button>
+                      )}
                       <button
                         onClick={() => updateStatus(selectedIncident.id, "resolved")}
-                        className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800"
+                        disabled={Boolean(verifying) || busy}
+                        className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-50"
                       >
-                        Resolve
+                        {verifying === `incident:${selectedIncident.id}` ? "Verifying..." : selectedIncident.status === "resolved" ? "Verify again" : "Verify fix"}
                       </button>
                     </div>
                   </div>
 
+                  <VerificationEvidence verification={selectedIncident.verification} />
                   <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-slate-500">
                     Correlated Okta &harr; Kubernetes Timeline
                   </h3>

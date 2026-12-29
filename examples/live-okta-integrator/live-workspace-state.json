@@ -1,6 +1,6 @@
 {
   "organization": "Live: integrator-4615973",
-  "updated_at": "2026-12-29T16:34:08.742259+00:00",
+  "updated_at": "2026-12-29T17:08:40.995386+00:00",
   "window_minutes": 30,
   "live_meta": {
     "source": "okta_live_api",
@@ -19967,7 +19967,9 @@
           ]
         },
         "remediation": "Enroll FIDO2/WebAuthn passkey and require phishing-resistant authentication in the Okta policy for Kubernetes OIDC.",
-        "remediation_yaml": "# Replace overly broad ClusterRoleBinding/okta-k8s-cluster-admins with namespace-scoped read/deploy RoleBinding\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: okta-k8s-cluster-admins-scoped\n  namespace: app-prod\nsubjects:\n- kind: Group\n  name: oidc:k8s-cluster-admins\n  apiGroup: rbac.authorization.k8s.io\nroleRef:\n  kind: ClusterRole\n  name: view\n  apiGroup: rbac.authorization.k8s.io"
+        "remediation_yaml": "# Replace overly broad ClusterRoleBinding/okta-k8s-cluster-admins with namespace-scoped read/deploy RoleBinding\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: okta-k8s-cluster-admins-scoped\n  namespace: app-prod\nsubjects:\n- kind: Group\n  name: oidc:k8s-cluster-admins\n  apiGroup: rbac.authorization.k8s.io\nroleRef:\n  kind: ClusterRole\n  name: view\n  apiGroup: rbac.authorization.k8s.io",
+        "status": "open",
+        "verification": {}
       },
       {
         "id": "fnd-73f417f05d",
@@ -19986,7 +19988,9 @@
           ]
         },
         "remediation": "Enroll FIDO2/WebAuthn passkey and require phishing-resistant authentication in the Okta policy for Kubernetes OIDC.",
-        "remediation_yaml": "# Replace overly broad ClusterRoleBinding/okta-k8s-cluster-admins with namespace-scoped read/deploy RoleBinding\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: okta-k8s-cluster-admins-scoped\n  namespace: app-prod\nsubjects:\n- kind: Group\n  name: oidc:k8s-cluster-admins\n  apiGroup: rbac.authorization.k8s.io\nroleRef:\n  kind: ClusterRole\n  name: view\n  apiGroup: rbac.authorization.k8s.io"
+        "remediation_yaml": "# Replace overly broad ClusterRoleBinding/okta-k8s-cluster-admins with namespace-scoped read/deploy RoleBinding\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: okta-k8s-cluster-admins-scoped\n  namespace: app-prod\nsubjects:\n- kind: Group\n  name: oidc:k8s-cluster-admins\n  apiGroup: rbac.authorization.k8s.io\nroleRef:\n  kind: ClusterRole\n  name: view\n  apiGroup: rbac.authorization.k8s.io",
+        "status": "open",
+        "verification": {}
       },
       {
         "id": "fnd-128fcf715a",
@@ -20005,7 +20009,9 @@
           ]
         },
         "remediation": "Enroll FIDO2/WebAuthn passkey and require phishing-resistant authentication in the Okta policy for Kubernetes OIDC.",
-        "remediation_yaml": "# Replace overly broad ClusterRoleBinding/okta-k8s-cluster-admins with namespace-scoped read/deploy RoleBinding\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: okta-k8s-cluster-admins-scoped\n  namespace: app-prod\nsubjects:\n- kind: Group\n  name: oidc:k8s-cluster-admins\n  apiGroup: rbac.authorization.k8s.io\nroleRef:\n  kind: ClusterRole\n  name: view\n  apiGroup: rbac.authorization.k8s.io"
+        "remediation_yaml": "# Replace overly broad ClusterRoleBinding/okta-k8s-cluster-admins with namespace-scoped read/deploy RoleBinding\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: okta-k8s-cluster-admins-scoped\n  namespace: app-prod\nsubjects:\n- kind: Group\n  name: oidc:k8s-cluster-admins\n  apiGroup: rbac.authorization.k8s.io\nroleRef:\n  kind: ClusterRole\n  name: view\n  apiGroup: rbac.authorization.k8s.io",
+        "status": "open",
+        "verification": {}
       },
       {
         "id": "fnd-172005d01f",
@@ -20021,7 +20027,9 @@
           "user_status": "SUSPENDED"
         },
         "remediation": "Delete direct User subject 'oidc:devon.brooks@mail.grokbot.com' from RoleBinding/devon-brooks-direct-payments and manage access strictly through Okta groups.",
-        "remediation_yaml": ""
+        "remediation_yaml": "",
+        "status": "open",
+        "verification": {}
       },
       {
         "id": "fnd-62214a11e0",
@@ -20037,7 +20045,9 @@
           "binding": "okta-k8s-developers"
         },
         "remediation": "Remove devon.brooks@mail.grokbot.com from Okta group 'k8s-developers' and verify no active Kubernetes OIDC tokens or static kubeconfigs remain.",
-        "remediation_yaml": ""
+        "remediation_yaml": "",
+        "status": "open",
+        "verification": {}
       },
       {
         "id": "fnd-0c3b52cd00",
@@ -20054,7 +20064,9 @@
           "filter_value": ".*"
         },
         "remediation": "Restrict the groups claim regex to '^k8s-' or '^platform-k8s-' so only dedicated cluster groups are emitted.",
-        "remediation_yaml": ""
+        "remediation_yaml": "",
+        "status": "open",
+        "verification": {}
       },
       {
         "id": "fnd-fd8cdb7a83",
@@ -20079,7 +20091,9 @@
           ]
         },
         "remediation": "Enroll FIDO2/WebAuthn passkey and require phishing-resistant authentication in the Okta policy for Kubernetes OIDC.",
-        "remediation_yaml": "# Restrict ClusterRole/edit by removing pods/exec and secrets access\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: edit-least-priv\nrules:\n- apiGroups: [\"\"]\n  resources: [\"pods\", \"pods/log\", \"services\", \"events\"]\n  verbs: [\"get\", \"list\", \"watch\"]"
+        "remediation_yaml": "# Restrict ClusterRole/edit by removing pods/exec and secrets access\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: edit-least-priv\nrules:\n- apiGroups: [\"\"]\n  resources: [\"pods\", \"pods/log\", \"services\", \"events\"]\n  verbs: [\"get\", \"list\", \"watch\"]",
+        "status": "open",
+        "verification": {}
       },
       {
         "id": "fnd-19c2a739a5",
@@ -20104,7 +20118,9 @@
           ]
         },
         "remediation": "Enroll FIDO2/WebAuthn passkey and require phishing-resistant authentication in the Okta policy for Kubernetes OIDC.",
-        "remediation_yaml": "# Restrict ClusterRole/edit by removing pods/exec and secrets access\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: edit-least-priv\nrules:\n- apiGroups: [\"\"]\n  resources: [\"pods\", \"pods/log\", \"services\", \"events\"]\n  verbs: [\"get\", \"list\", \"watch\"]"
+        "remediation_yaml": "# Restrict ClusterRole/edit by removing pods/exec and secrets access\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: edit-least-priv\nrules:\n- apiGroups: [\"\"]\n  resources: [\"pods\", \"pods/log\", \"services\", \"events\"]\n  verbs: [\"get\", \"list\", \"watch\"]",
+        "status": "open",
+        "verification": {}
       },
       {
         "id": "fnd-a563fdcab6",
@@ -20129,7 +20145,9 @@
           ]
         },
         "remediation": "Enroll FIDO2/WebAuthn passkey and require phishing-resistant authentication in the Okta policy for Kubernetes OIDC.",
-        "remediation_yaml": "# Restrict ClusterRole/edit by removing pods/exec and secrets access\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: edit-least-priv\nrules:\n- apiGroups: [\"\"]\n  resources: [\"pods\", \"pods/log\", \"services\", \"events\"]\n  verbs: [\"get\", \"list\", \"watch\"]"
+        "remediation_yaml": "# Restrict ClusterRole/edit by removing pods/exec and secrets access\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: edit-least-priv\nrules:\n- apiGroups: [\"\"]\n  resources: [\"pods\", \"pods/log\", \"services\", \"events\"]\n  verbs: [\"get\", \"list\", \"watch\"]",
+        "status": "open",
+        "verification": {}
       },
       {
         "id": "fnd-692cee5371",
@@ -20150,7 +20168,9 @@
           ]
         },
         "remediation": "Enroll FIDO2/WebAuthn passkey and require phishing-resistant authentication in the Okta policy for Kubernetes OIDC.",
-        "remediation_yaml": "# Restrict ClusterRole/platform-oncall by removing pods/exec and secrets access\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: platform-oncall-least-priv\nrules:\n- apiGroups: [\"\"]\n  resources: [\"pods\", \"pods/log\", \"services\", \"events\"]\n  verbs: [\"get\", \"list\", \"watch\"]"
+        "remediation_yaml": "# Restrict ClusterRole/platform-oncall by removing pods/exec and secrets access\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: platform-oncall-least-priv\nrules:\n- apiGroups: [\"\"]\n  resources: [\"pods\", \"pods/log\", \"services\", \"events\"]\n  verbs: [\"get\", \"list\", \"watch\"]",
+        "status": "open",
+        "verification": {}
       }
     ],
     "incidents": [
@@ -20197,7 +20217,8 @@
         "recommended_actions": [
           "Verify change ticket for admin@example adding maya.chen@mail.grokbot.com to k8s-cluster-admins.",
           "Audit pods and RBAC objects modified on claimbridge-live."
-        ]
+        ],
+        "verification": {}
       },
       {
         "id": "INC-15C1666C",
@@ -20242,7 +20263,8 @@
         "recommended_actions": [
           "Verify change ticket for admin@example adding alex.rivera@mail.grokbot.com to k8s-cluster-admins.",
           "Audit pods and RBAC objects modified on claimbridge-live."
-        ]
+        ],
+        "verification": {}
       },
       {
         "id": "INC-15F5609D",
@@ -20297,7 +20319,8 @@
         "recommended_actions": [
           "Verify change ticket for admin@example adding jordan.lee@mail.grokbot.com to k8s-developers.",
           "Audit pods and RBAC objects modified on claimbridge-live."
-        ]
+        ],
+        "verification": {}
       },
       {
         "id": "INC-56B8EB1F",
@@ -20342,7 +20365,8 @@
         "recommended_actions": [
           "Verify change ticket for admin@example adding devon.brooks@mail.grokbot.com to k8s-developers.",
           "Audit pods and RBAC objects modified on claimbridge-live."
-        ]
+        ],
+        "verification": {}
       },
       {
         "id": "INC-67F0AB66",
@@ -20397,7 +20421,8 @@
         "recommended_actions": [
           "Verify change ticket for admin@example adding riley.nguyen@mail.grokbot.com to k8s-readonly.",
           "Audit pods and RBAC objects modified on claimbridge-live."
-        ]
+        ],
+        "verification": {}
       },
       {
         "id": "INC-F2102541",
@@ -20472,7 +20497,8 @@
         "recommended_actions": [
           "Verify change ticket for admin@example adding casey.morgan@mail.grokbot.com to k8s-readonly.",
           "Audit pods and RBAC objects modified on claimbridge-live."
-        ]
+        ],
+        "verification": {}
       },
       {
         "id": "INC-ADED50B5",
@@ -20516,7 +20542,8 @@
         "recommended_actions": [
           "Confirm with maya.chen@mail.grokbot.com out-of-band that the new MFA factor enrollment was legitimate.",
           "Revoke the newly enrolled factor and rotate accessed Kubernetes secrets if unauthorized."
-        ]
+        ],
+        "verification": {}
       },
       {
         "id": "INC-F3081F4C",
@@ -20560,7 +20587,8 @@
         "recommended_actions": [
           "Confirm with alex.rivera@mail.grokbot.com out-of-band that the new MFA factor enrollment was legitimate.",
           "Revoke the newly enrolled factor and rotate accessed Kubernetes secrets if unauthorized."
-        ]
+        ],
+        "verification": {}
       },
       {
         "id": "INC-300EA612",
@@ -20614,7 +20642,8 @@
         "recommended_actions": [
           "Confirm with jordan.lee@mail.grokbot.com out-of-band that the new MFA factor enrollment was legitimate.",
           "Revoke the newly enrolled factor and rotate accessed Kubernetes secrets if unauthorized."
-        ]
+        ],
+        "verification": {}
       },
       {
         "id": "INC-CCDA1E8C",
@@ -20668,7 +20697,8 @@
         "recommended_actions": [
           "Confirm with riley.nguyen@mail.grokbot.com out-of-band that the new MFA factor enrollment was legitimate.",
           "Revoke the newly enrolled factor and rotate accessed Kubernetes secrets if unauthorized."
-        ]
+        ],
+        "verification": {}
       },
       {
         "id": "INC-C41F9D75",
@@ -20712,7 +20742,8 @@
         "recommended_actions": [
           "Confirm with devon.brooks@mail.grokbot.com out-of-band that the new MFA factor enrollment was legitimate.",
           "Revoke the newly enrolled factor and rotate accessed Kubernetes secrets if unauthorized."
-        ]
+        ],
+        "verification": {}
       },
       {
         "id": "INC-B8B39BD7",
@@ -20786,7 +20817,8 @@
         "recommended_actions": [
           "Confirm with casey.morgan@mail.grokbot.com out-of-band that the new MFA factor enrollment was legitimate.",
           "Revoke the newly enrolled factor and rotate accessed Kubernetes secrets if unauthorized."
-        ]
+        ],
+        "verification": {}
       },
       {
         "id": "INC-9E9A615C",
@@ -20840,7 +20872,8 @@
         "recommended_actions": [
           "Remove any direct User RoleBindings/ClusterRoleBindings for devon.brooks@mail.grokbot.com on claimbridge-live.",
           "Shorten Okta OIDC ID token lifetimes to 15-30 minutes so suspended users lose cluster access rapidly."
-        ]
+        ],
+        "verification": {}
       }
     ],
     "detections": [
@@ -20874,7 +20907,7 @@
         "description": "Detects a user being added to a Kubernetes-mapped Okta group.",
         "sigma_yaml": "title: Okta Privileged Kubernetes Group Membership Grant\nid: 7a6e8d21-1c4f-4a02-9b11-100000000002\nstatus: test\ndescription: Detects additions to Okta groups prefixed with k8s- or cluster-admin.\nlogsource:\n    product: okta\n    service: okta\ndetection:\n    selection:\n        eventtype: 'group.user_membership.add'\n        target.displayName|contains:\n            - 'k8s-'\n            - 'cluster-admin'\n    condition: selection\nlevel: high\ntags:\n    - attack.persistence\n    - attack.t1098\n",
         "sentinel_kql": "eventtype =~ \"group.user_membership.add\" and (''target.displayName'' contains \"k8s-\" or ''target.displayName'' contains \"cluster-admin\")",
-        "splunk_spl": "eventtype=\"group.user_membership.add\" target.displayName IN (\"*k8s-*\", \"*cluster-admin*\")",
+        "splunk_spl": "eventtype=\"group.user_membership.add\" (target.displayName IN (\"*k8s-*\", \"*cluster-admin*\"))",
         "validated": true,
         "attack_passed": 2,
         "attack_total": 2,
@@ -20910,12 +20943,12 @@
           "T1556"
         ],
         "description": "Detects modifications to Okta OIDC authorization server claims or sign-on policies.",
-        "sigma_yaml": "title: Okta OIDC Authorization Server Claim Modified\nid: 7a6e8d21-1c4f-4a02-9b11-100000000004\nstatus: test\ndescription: Detects edits to OIDC authorization server claims or sign-on policies.\nlogsource:\n    product: okta\n    service: okta\ndetection:\n    selection:\n        eventtype:\n            - 'oauth2.as.claim.update'\n            - 'application.policy.sign_on.update'\n    condition: selection\nlevel: high\ntags:\n    - attack.defense_evasion\n    - attack.t1556\n",
-        "sentinel_kql": "eventtype in~ (\"oauth2.as.claim.update\", \"application.policy.sign_on.update\")",
-        "splunk_spl": "eventtype IN (\"oauth2.as.claim.update\", \"application.policy.sign_on.update\")",
+        "sigma_yaml": "title: Okta OIDC Authorization Server Claim Modified\nid: 7a6e8d21-1c4f-4a02-9b11-100000000004\nstatus: test\ndescription: Detects edits to OIDC authorization server claims or sign-on policies.\nlogsource:\n    product: okta\n    service: okta\ndetection:\n    selection:\n        eventtype:\n            - 'oauth2.as.claim.update'\n            - 'oauth2.claim.created'\n            - 'oauth2.claim.updated'\n            - 'application.policy.sign_on.update'\n    condition: selection\nlevel: high\ntags:\n    - attack.defense_evasion\n    - attack.t1556\n",
+        "sentinel_kql": "eventtype in~ (\"oauth2.as.claim.update\", \"oauth2.claim.created\", \"oauth2.claim.updated\", \"application.policy.sign_on.update\")",
+        "splunk_spl": "eventtype IN (\"oauth2.as.claim.update\", \"oauth2.claim.created\", \"oauth2.claim.updated\", \"application.policy.sign_on.update\")",
         "validated": true,
-        "attack_passed": 2,
-        "attack_total": 2,
+        "attack_passed": 4,
+        "attack_total": 4,
         "benign_passed": 1,
         "benign_total": 1,
         "converter_used": "pySigma"
@@ -20929,14 +20962,14 @@
           "T1609"
         ],
         "description": "Detects interactive kubectl exec sessions launched by an OIDC-authenticated user.",
-        "sigma_yaml": "title: Kubernetes Pod Exec by OIDC User\nid: 7a6e8d21-1c4f-4a02-9b11-100000000005\nstatus: test\ndescription: Detects pods/exec creation by OIDC users in Kubernetes audit logs.\nlogsource:\n    product: kubernetes\n    service: audit\ndetection:\n    selection:\n        verb: 'create'\n        objectRef.resource: 'pods'\n        objectRef.subresource: 'exec'\n        user.username|startswith: 'oidc:'\n    condition: selection\nlevel: high\ntags:\n    - attack.execution\n    - attack.t1609\n",
-        "sentinel_kql": "verb =~ \"create\" and 'objectRef.resource' =~ \"pods\" and 'objectRef.subresource' =~ \"exec\" and 'user.username' startswith \"oidc:\"",
-        "splunk_spl": "verb=\"create\" objectRef.resource=\"pods\" objectRef.subresource=\"exec\" user.username=\"oidc:*\"",
+        "sigma_yaml": "title: Kubernetes Pod Exec by OIDC User\nid: 7a6e8d21-1c4f-4a02-9b11-100000000005\nstatus: test\ndescription: Detects pods/exec requests (create or get) by OIDC users in Kubernetes audit logs.\nlogsource:\n    product: kubernetes\n    service: audit\ndetection:\n    selection:\n        verb:\n            - 'create'\n            - 'get'\n        objectRef.resource: 'pods'\n        objectRef.subresource: 'exec'\n        user.username|startswith: 'oidc:'\n    condition: selection\nlevel: high\ntags:\n    - attack.execution\n    - attack.t1609\n",
+        "sentinel_kql": "(verb in~ (\"create\", \"get\")) and 'objectRef.resource' =~ \"pods\" and 'objectRef.subresource' =~ \"exec\" and 'user.username' startswith \"oidc:\"",
+        "splunk_spl": "(verb IN (\"create\", \"get\")) objectRef.resource=\"pods\" objectRef.subresource=\"exec\" user.username=\"oidc:*\"",
         "validated": true,
-        "attack_passed": 1,
-        "attack_total": 1,
-        "benign_passed": 2,
-        "benign_total": 2,
+        "attack_passed": 2,
+        "attack_total": 2,
+        "benign_passed": 4,
+        "benign_total": 4,
         "converter_used": "pySigma"
       },
       {
@@ -20950,7 +20983,7 @@
         "description": "Detects an OIDC-authenticated user listing secrets in a Kubernetes cluster.",
         "sigma_yaml": "title: Kubernetes Secrets Bulk List by OIDC Identity\nid: 7a6e8d21-1c4f-4a02-9b11-100000000006\nstatus: test\ndescription: Detects OIDC users listing Kubernetes secrets.\nlogsource:\n    product: kubernetes\n    service: audit\ndetection:\n    selection:\n        verb:\n            - 'list'\n            - 'get'\n        objectRef.resource: 'secrets'\n        user.username|startswith: 'oidc:'\n    condition: selection\nlevel: high\ntags:\n    - attack.credential_access\n    - attack.t1552.007\n",
         "sentinel_kql": "(verb in~ (\"list\", \"get\")) and 'objectRef.resource' =~ \"secrets\" and 'user.username' startswith \"oidc:\"",
-        "splunk_spl": "verb IN (\"list\", \"get\") objectRef.resource=\"secrets\" user.username=\"oidc:*\"",
+        "splunk_spl": "(verb IN (\"list\", \"get\")) objectRef.resource=\"secrets\" user.username=\"oidc:*\"",
         "validated": true,
         "attack_passed": 2,
         "attack_total": 2,
@@ -20970,7 +21003,7 @@
         "description": "Detects creation or modification of a ClusterRoleBinding by an OIDC-authenticated user.",
         "sigma_yaml": "title: Kubernetes ClusterRoleBinding Created or Patched by OIDC User\nid: 7a6e8d21-1c4f-4a02-9b11-100000000007\nstatus: test\ndescription: Detects OIDC users creating or patching ClusterRoleBindings.\nlogsource:\n    product: kubernetes\n    service: audit\ndetection:\n    selection:\n        verb:\n            - 'create'\n            - 'patch'\n            - 'update'\n        objectRef.resource: 'clusterrolebindings'\n        user.username|startswith: 'oidc:'\n    condition: selection\nlevel: critical\ntags:\n    - attack.privilege_escalation\n    - attack.t1098\n",
         "sentinel_kql": "(verb in~ (\"create\", \"patch\", \"update\")) and 'objectRef.resource' =~ \"clusterrolebindings\" and 'user.username' startswith \"oidc:\"",
-        "splunk_spl": "verb IN (\"create\", \"patch\", \"update\") objectRef.resource=\"clusterrolebindings\" user.username=\"oidc:*\"",
+        "splunk_spl": "(verb IN (\"create\", \"patch\", \"update\")) objectRef.resource=\"clusterrolebindings\" user.username=\"oidc:*\"",
         "validated": true,
         "attack_passed": 2,
         "attack_total": 2,

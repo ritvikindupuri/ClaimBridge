@@ -75,6 +75,9 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="Directory holding named workspaces (<dir>/<name>/state.json) to offer in the dashboard switcher",
     )
+    p_ui.add_argument("--kubeconfig", default="", help="Kubeconfig used for read-only Verify fix checks (default: kubectl's normal kubeconfig)")
+    p_ui.add_argument("--kube-context", action="append", default=[], metavar="CLUSTER=CONTEXT", help="Map a ClaimBridge cluster name to a kubeconfig context; repeat for multiple clusters")
+    p_ui.add_argument("--okta-token-file", default="", help="Private file containing the Okta API token for read-only Verify fix checks")
     p_ui.add_argument("--default-workspace", default="", help="Named workspace shown first when --workspaces is used")
 
     p_mcp = sub.add_parser("mcp", help="Run the local stdio MCP server for AI assistants")
@@ -190,7 +193,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "ui":
         if args.demo and not ws.users:
             ws.load_demo()
-        serve_ui(ws, host=args.host, port=args.port, workspaces_dir=args.workspaces or None, default_workspace=args.default_workspace)
+        from .verification import VerificationSources
+
+        contexts: dict[str, str] = {}
+        for mapping in args.kube_context:
+            cluster, sep, context = mapping.partition("=")
+            if not sep or not cluster or not context:
+                parser.error("--kube-context must be CLUSTER=CONTEXT")
+            contexts[cluster] = context
+        sources = VerificationSources(kubeconfig=args.kubeconfig, kube_contexts=contexts, okta_token_file=args.okta_token_file)
+        serve_ui(ws, host=args.host, port=args.port, workspaces_dir=args.workspaces or None, default_workspace=args.default_workspace, verification_sources=sources)
         return 0
 
     if args.command == "mcp":

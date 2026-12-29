@@ -151,6 +151,8 @@ detection:
     selection:
         eventtype:
             - 'oauth2.as.claim.update'
+            - 'oauth2.claim.created'
+            - 'oauth2.claim.updated'
             - 'application.policy.sign_on.update'
     condition: selection
 level: high
@@ -158,10 +160,12 @@ tags:
     - attack.defense_evasion
     - attack.t1556
 """,
-        fallback_kql="Okta_CL | where eventType_s in ('oauth2.as.claim.update', 'application.policy.sign_on.update')",
-        fallback_spl='sourcetype="OktaIM2:log" (eventType="oauth2.as.claim.update" OR eventType="application.policy.sign_on.update")',
+        fallback_kql="Okta_CL | where eventType_s in ('oauth2.as.claim.update', 'oauth2.claim.created', 'oauth2.claim.updated', 'application.policy.sign_on.update')",
+        fallback_spl='sourcetype="OktaIM2:log" (eventType="oauth2.as.claim.update" OR eventType="oauth2.claim.created" OR eventType="oauth2.claim.updated" OR eventType="application.policy.sign_on.update")',
         attack_events=[
             {"eventtype": "oauth2.as.claim.update", "actor": "admin@meridiancloud.io"},
+            {"eventtype": "oauth2.claim.created", "actor": "admin@meridiancloud.io"},
+            {"eventtype": "oauth2.claim.updated", "actor": "admin@meridiancloud.io"},
             {"eventtype": "application.policy.sign_on.update", "actor": "admin@meridiancloud.io"},
         ],
         benign_events=[
@@ -178,13 +182,15 @@ tags:
         sigma_yaml="""title: Kubernetes Pod Exec by OIDC User
 id: 7a6e8d21-1c4f-4a02-9b11-100000000005
 status: test
-description: Detects pods/exec creation by OIDC users in Kubernetes audit logs.
+description: Detects pods/exec requests (create or get) by OIDC users in Kubernetes audit logs.
 logsource:
     product: kubernetes
     service: audit
 detection:
     selection:
-        verb: 'create'
+        verb:
+            - 'create'
+            - 'get'
         objectRef.resource: 'pods'
         objectRef.subresource: 'exec'
         user.username|startswith: 'oidc:'
@@ -194,14 +200,17 @@ tags:
     - attack.execution
     - attack.t1609
 """,
-        fallback_kql="AKSAudit | where Verb == 'create' and ObjectRef.resource == 'pods' and ObjectRef.subresource == 'exec' and User.username startswith 'oidc:'",
-        fallback_spl='sourcetype="kube:apiserver-audit" verb="create" objectRef.resource="pods" objectRef.subresource="exec" user.username="oidc:*"',
+        fallback_kql="AKSAudit | where Verb in ('create', 'get') and ObjectRef.resource == 'pods' and ObjectRef.subresource == 'exec' and User.username startswith 'oidc:'",
+        fallback_spl='sourcetype="kube:apiserver-audit" (verb="create" OR verb="get") objectRef.resource="pods" objectRef.subresource="exec" user.username="oidc:*"',
         attack_events=[
             {"verb": "create", "objectRef.resource": "pods", "objectRef.subresource": "exec", "user.username": "oidc:alex.rivera@meridiancloud.io"},
+            {"verb": "get", "objectRef.resource": "pods", "objectRef.subresource": "exec", "user.username": "oidc:alex.rivera@meridiancloud.io"},
         ],
         benign_events=[
             {"verb": "get", "objectRef.resource": "pods", "objectRef.subresource": "log", "user.username": "oidc:alex.rivera@meridiancloud.io"},
             {"verb": "create", "objectRef.resource": "pods", "objectRef.subresource": "exec", "user.username": "system:serviceaccount:kube-system:debugger"},
+            {"verb": "get", "objectRef.resource": "pods", "objectRef.subresource": "", "user.username": "oidc:alex.rivera@meridiancloud.io"},
+            {"verb": "get", "objectRef.resource": "pods", "objectRef.subresource": "exec", "user.username": "system:serviceaccount:kube-system:debugger"},
         ],
     ),
     RuleTemplate(

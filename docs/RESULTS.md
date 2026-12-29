@@ -7,8 +7,8 @@ This report documents how ClaimBridge was tested, what was validated against rea
 - **Real public Kubernetes RBAC manifests parse cleanly at scale.** ClaimBridge ingested 2.34 MB of unmodified upstream YAML from **Argo CD v2.13.2**, **ingress-nginx v1.12.0**, and **cert-manager v1.16.2**, parsing **30 roles** and **27 bindings** and identifying **19 privileged roles** (such as cluster-wide secret readers and wildcard roles) with zero parsing errors.
 - **End-to-end Okta-to-Kubernetes visibility exposes hidden MFA and offboarding gaps.** On the Meridian Cloud workspace (10 users, 7 groups, 2 clusters), ClaimBridge mapped **16 access paths**, flagged **6 of 8 privileged users** who lacked FIDO2/WebAuthn phishing-resistant MFA, caught **2 suspended/deprovisioned users** still bound to cluster roles, and detected a broad `.*` OIDC group-claim filter with a 480-minute token lifetime—completing the full audit in **23.8 ms**.
 - **Cross-layer log correlation reconstructs multi-stage attacks.** Joining 11 Okta System Log events with 9 Kubernetes Audit Log events inside a 30-minute window produced **4 correlated incidents** (1 Critical, 3 High), including an MFA push-fatigue attack followed 6 minutes later by `kubectl exec`, secret listing, and privileged pod creation.
-- **Every Sigma detection rule validates and compiles cleanly via pySigma.** All **8 of 8** Sigma rules caught 100% of synthetic attack-like events (13/13) with **0 false positives** across benign look-alike fixtures (15/15) and compiled directly to Microsoft Sentinel KQL and Splunk SPL using `pySigma`.
-- **Live HTTP pagination, audit-chain tamper detection, and MCP stdio communication all pass.** All **13 automated tests** plus the end-to-end MCP stdio handshake smoke test pass on both Linux and Windows.
+- **Every Sigma detection rule validates and compiles cleanly via pySigma.** All **8 of 8** Sigma rules caught 100% of synthetic attack-like events (16/16) with **0 false positives** across benign look-alike fixtures (17/17) and compiled directly to Microsoft Sentinel KQL and Splunk SPL using `pySigma`.
+- **Live HTTP pagination, audit-chain tamper detection, and MCP stdio communication all pass.** All **27 automated tests** plus the end-to-end MCP stdio handshake smoke test pass on both Linux and Windows.
 
 ## Contents
 
@@ -109,12 +109,12 @@ Every detection rule shipped with ClaimBridge is tested through a built-in Sigma
 | `CB-SIG-001` | Okta | 2 / 2 | 2 / 2 | Validated |
 | `CB-SIG-002` | Okta | 2 / 2 | 2 / 2 | Validated |
 | `CB-SIG-003` | Okta | 1 / 1 | 2 / 2 | Validated |
-| `CB-SIG-004` | Okta | 2 / 2 | 1 / 1 | Validated |
-| `CB-SIG-005` | Kubernetes | 1 / 1 | 2 / 2 | Validated |
+| `CB-SIG-004` | Okta | 4 / 4 | 1 / 1 | Validated |
+| `CB-SIG-005` | Kubernetes | 2 / 2 | 4 / 4 | Validated |
 | `CB-SIG-006` | Kubernetes | 2 / 2 | 2 / 2 | Validated |
 | `CB-SIG-007` | Kubernetes | 2 / 2 | 2 / 2 | Validated |
 | `CB-SIG-008` | Cross-Layer | 1 / 1 | 2 / 2 | Validated |
-| **Total** | **All Layers** | **13 / 13 (100%)** | **15 / 15 (0 FP)** | **8 / 8 pySigma** |
+| **Total** | **All Layers** | **16 / 16 (100%)** | **17 / 17 (0 FP)** | **8 / 8 pySigma** |
 
 <p align="center">
   <img src="assets/results/detections.png" alt="ClaimBridge Validated Sigma and Sentinel KQL View" width="100%" />
@@ -252,17 +252,17 @@ The 13 access paths break down as follows:
 | Priya Shah | ACTIVE | `k8s-developers` | `edit` | Critical (100) |
 | Alex Rivera | ACTIVE | `platform-oncall` | `platform-oncall` | Critical (97) |
 | Riley Nguyen | ACTIVE | `platform-oncall` | `platform-oncall` | Critical (97) |
-| Riley Nguyen | ACTIVE | `k8s-readonly` (2 bindings) | `view` | Low (25), 2 paths |
-| Sam Okafor | ACTIVE | `k8s-readonly` (2 bindings) | `view` | Low (25), 2 paths |
+| Riley Nguyen | ACTIVE | `k8s-readonly` (`okta-k8s-readonly` and `casey-escalation-test`) | `view` | Low (25), 2 paths |
+| Sam Okafor | ACTIVE | `k8s-readonly` (`okta-k8s-readonly` and `casey-escalation-test`) | `view` | Low (25), 2 paths |
 
-The `edit` role is rated critical because the built-in Kubernetes `edit` ClusterRole can write secrets and create pods, and ClaimBridge treats those as privileged capabilities. The duplicate read-only paths come from `casey-escalation-test`, the extra `view` binding created during the escalation test.
+The `edit` role is rated critical because the built-in Kubernetes `edit` ClusterRole can write secrets and create pods, and ClaimBridge treats those as privileged capabilities. Riley Nguyen and Sam Okafor each have two read-only paths because two separate ClusterRoleBindings grant the same access: the original `okta-k8s-readonly` and `casey-escalation-test`, created during the escalation test. The dashboard now shows the binding kind and name on every row. Both bindings must be removed to revoke that access.
 
 <p align="center">
   <img src="assets/results/live-access-paths.png" alt="ClaimBridge live access paths and findings" width="100%" />
 </p>
 <p align="center"><b>Figure 6: Live Access-Path Graph and Posture Findings — Suspended User Devon Brooks Still Bound to the Cluster</b></p>
 
-Figure 6 lists each Okta identity, its MFA posture, the Okta group or direct binding, and the Kubernetes role it reaches. Devon Brooks is marked **SUSPENDED** on two critical paths: one through `k8s-developers` and one through the direct user binding. The findings panel lists all 10 posture findings:
+Figure 6 lists each Okta identity, its MFA posture, the Okta group or direct binding, and the Kubernetes role it reaches. Each row also names the Kubernetes binding that grants the access. Devon Brooks is marked **SUSPENDED** on two critical paths: one through `k8s-developers` and one through the direct user binding. The findings panel lists all 10 posture findings:
 
 | Finding | Severity | Count |
 |---|---|---:|
@@ -293,20 +293,26 @@ Figure 7 shows the incident list and the timeline of the selected incident, whic
 
 ### Sigma Rules on the Live Events
 
-The 8 Sigma rules were evaluated against the events loaded in the live workspace. This is separate from the built-in fixture validation, which still passes 8/8.
+The 8 Sigma rules were evaluated against the events loaded in the live workspace. This is separate from the built-in fixture validation, which passes 8/8. After the initial live run missed two types of events, CB-SIG-004 and CB-SIG-005 were extended and the audit was rerun offline against the saved live workspace.
 
 | Rule | Layer | Live matches | Matched subjects |
 |---|---|---:|---|
 | CB-SIG-001 Okta MFA Push Fatigue Denial Burst | Okta | 0 | None |
 | CB-SIG-002 Okta Privileged Kubernetes Group Membership Grant | Okta | 10 | `k8s-cluster-admins`, `k8s-developers`, `k8s-readonly` |
 | CB-SIG-003 Okta New MFA Factor Activated | Okta | 8 | All 8 lab users (automatic `EMAIL_FACTOR` setup) |
-| CB-SIG-004 Okta OIDC Authorization Server Claim Modified | Okta | 0 | Claim creation is logged as `oauth2.claim.created`, not `oauth2.as.claim.update` |
-| CB-SIG-005 Kubernetes Pod Exec by OIDC User | Kubernetes | 0 | The 5 live `pods/exec` requests were recorded with verb `get`, while the rule requires `create` |
+| CB-SIG-004 Okta OIDC Authorization Server Claim Modified | Okta | 2 | Organization administrator (two `oauth2.claim.created` events) |
+| CB-SIG-005 Kubernetes Pod Exec by OIDC User | Kubernetes | 5 | Alex Rivera, Casey Morgan, Jordan Lee (2), Riley Nguyen |
 | CB-SIG-006 Kubernetes Secrets Bulk List by OIDC Identity | Kubernetes | 4 | Casey Morgan, Devon Brooks, Maya Chen, Riley Nguyen |
 | CB-SIG-007 Kubernetes ClusterRoleBinding Created or Patched by OIDC User | Kubernetes | 1 | Casey Morgan (`casey-escalation-test`) |
 | CB-SIG-008 Cross-Layer Post-Grant Privileged Pod Creation | Kubernetes | 1 | Casey Morgan (`casey-debug-privileged`, privileged and `hostPID`) |
 
-Five rules matched live events: CB-SIG-002, CB-SIG-003, CB-SIG-006, CB-SIG-007, and CB-SIG-008. CB-SIG-005 is the notable miss. The exec sessions were real and were recorded by the API server, but `kubectl exec` over the WebSocket protocol is audited as verb `get`, so a rule written for verb `create` does not fire. CB-SIG-004 likewise missed because Okta logs the creation of a new claim as `oauth2.claim.created`.
+Seven of the eight rules matched live events, for a total of **31 matches**. In the initial run, five rules matched 24 events. CB-SIG-005 then missed all five `kubectl exec` requests because exec over the WebSocket protocol is audited as verb `get`, while the rule required `create`; it now matches both `create` and `get`, while ordinary pod reads remain unmatched. CB-SIG-004 missed the claim changes because Okta logs creation of a new claim as `oauth2.claim.created`; it now also matches `oauth2.claim.created` and `oauth2.claim.updated`.
+
+A screen recording of this live run is in `docs/demo.mp4`.
+
+### Verification of Remediation
+
+The dashboard's **Verify fix** action was tested automatically against local copies of this workspace, using a stub Okta server and stubbed Kubernetes reads. It left findings and incidents open while their conditions remained, closed them after simulated changes removed those conditions, preserved the result across reloads and audit reruns, and recorded each check in the hash-chained audit trail. It also left items open when either source failed to return data. No remediation was applied to the real Okta organization or the kind cluster as part of these tests.
 
 ### Real vs. Synthetic in This Validation
 
@@ -326,7 +332,7 @@ Five rules matched live events: CB-SIG-002, CB-SIG-003, CB-SIG-006, CB-SIG-007, 
 ## Appendix A: Automated Test Suite
 
 <details>
-<summary>Click to expand full pytest output (13 passed)</summary>
+<summary>Click to expand full pytest output (27 passed)</summary>
 
 ```text
 tests/test_claimbridge.py::test_oidc_group_filter_matching PASSED
@@ -340,10 +346,24 @@ tests/test_claimbridge.py::test_correlation_window_enforced PASSED
 tests/test_claimbridge.py::test_sigma_validation_and_zero_false_positives PASSED
 tests/test_claimbridge.py::test_audit_trail_tamper_detection PASSED
 tests/test_claimbridge.py::test_offline_assistant_and_cli_and_http_api PASSED
+tests/test_live_okta.py::test_live_pull_collects_apps_claims_roles_and_stops_log_polling PASSED
+tests/test_live_okta.py::test_audit_live_flag_pulls_then_audits PASSED
+tests/test_live_okta.py::test_impersonated_audit_events_use_effective_identity PASSED
+tests/test_live_okta.py::test_sigma_hits_on_loaded_events PASSED
+tests/test_live_okta.py::test_dashboard_workspace_switcher PASSED
 tests/test_mcp.py::test_secret_redaction PASSED
 tests/test_mcp.py::test_mcp_read_only_vs_full_tools PASSED
+tests/test_verification.py::test_kubernetes_fix_requires_fresh_read_and_persists PASSED
+tests/test_verification.py::test_okta_membership_fix_resolves_incident_and_mfa_finding PASSED
+tests/test_verification.py::test_claim_fix_checks_both_token_types PASSED
+tests/test_verification.py::test_verification_fails_closed[okta] PASSED
+tests/test_verification.py::test_verification_fails_closed[k8s] PASSED
+tests/test_verification.py::test_verification_fails_closed[offline] PASSED
+tests/test_verification.py::test_verification_fails_closed[wrong_org] PASSED
+tests/test_verification.py::test_dashboard_has_no_demo_reset_endpoint PASSED
+tests/test_verification.py::test_live_detection_forms PASSED
 
-13 passed
+27 passed
 MCP smoke OK: 11 tools, 16 paths, 4 incidents
 ```
 
@@ -367,8 +387,8 @@ ClaimBridge Audit — Meridian Cloud
 CB-SIG-001 [VALIDATED] (okta, pySigma) Okta MFA Push Fatigue Denial Burst — attack 2/2, benign 2/2
 CB-SIG-002 [VALIDATED] (okta, pySigma) Okta Privileged Kubernetes Group Membership Grant — attack 2/2, benign 2/2
 CB-SIG-003 [VALIDATED] (okta, pySigma) Okta New MFA Factor Activated — attack 1/1, benign 2/2
-CB-SIG-004 [VALIDATED] (okta, pySigma) Okta OIDC Authorization Server Claim Modified — attack 2/2, benign 1/1
-CB-SIG-005 [VALIDATED] (kubernetes, pySigma) Kubernetes Pod Exec by OIDC User — attack 1/1, benign 2/2
+CB-SIG-004 [VALIDATED] (okta, pySigma) Okta OIDC Authorization Server Claim Modified — attack 4/4, benign 1/1
+CB-SIG-005 [VALIDATED] (kubernetes, pySigma) Kubernetes Pod Exec by OIDC User — attack 2/2, benign 4/4
 CB-SIG-006 [VALIDATED] (kubernetes, pySigma) Kubernetes Secrets Bulk List by OIDC Identity — attack 2/2, benign 2/2
 CB-SIG-007 [VALIDATED] (kubernetes, pySigma) Kubernetes ClusterRoleBinding Created or Patched by OIDC User — attack 2/2, benign 2/2
 CB-SIG-008 [VALIDATED] (cross_layer, pySigma) Cross-Layer Post-Grant Privileged Pod Creation — attack 1/1, benign 2/2

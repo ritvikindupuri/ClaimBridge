@@ -182,6 +182,8 @@ class Workspace:
             "demo.load",
             {"organization": self.organization, "users": len(self.users), "clusters": len(self.clusters)},
         )
+        self.incidents = []
+        self.findings = []
         return self.run_full_audit()
 
     def ingest_okta_snapshot(self, path: Path) -> dict[str, Any]:
@@ -283,7 +285,7 @@ class Workspace:
     def run_full_audit(self, window_minutes: int | None = None) -> dict[str, Any]:
         if window_minutes is not None:
             self.window_minutes = window_minutes
-        self.access_paths, self.findings = analyze_access_paths(
+        self.access_paths, findings = analyze_access_paths(
             self.users,
             self.groups,
             self.group_rules,
@@ -292,13 +294,40 @@ class Workspace:
             self.roles,
             self.bindings,
         )
-        self.incidents = correlate_logs(
+        previous_findings = {f.id: f for f in self.findings}
+        current_ids = {f.id for f in findings}
+        for f in findings:
+            old = previous_findings.get(f.id)
+            if old is not None:
+                if old.status == "resolved":
+                    self.audit.append("finding.reopened", {"id": f.id, "reason": "condition_present"})
+                else:
+                    f.verification = old.verification
+        findings.extend(f for f in self.findings if f.id not in current_ids and f.status == "resolved")
+        self.findings = findings
+        incidents = correlate_logs(
             self.okta_logs,
             self.k8s_logs,
             self.users,
             self.clusters,
             window_minutes=self.window_minutes,
         )
+        previous = {i.id: i for i in self.incidents}
+        for inc in incidents:
+            old = previous.get(inc.id)
+            if old is None:
+                continue
+            old_events = {json.dumps(e, sort_keys=True) for e in old.timeline}
+            has_new_events = any(json.dumps(e, sort_keys=True) not in old_events for e in inc.timeline)
+            if has_new_events and old.status != "open":
+                self.audit.append("incident.status", {"incident_id": inc.id, "previous_status": old.status, "status": "open", "reason": "new_events"})
+            elif has_new_events:
+                continue
+            else:
+                # Older workspaces may contain manually resolved incidents without verification.
+                inc.status = old.status if old.status != "resolved" or old.verification.get("result") == "fixed" else "open"
+                inc.verification = old.verification
+        self.incidents = incidents
         self.detections = build_and_validate_detections()
         self.audit.append(
             "audit.run",
@@ -313,13 +342,18 @@ class Workspace:
         return self.summary()
 
     def update_incident_status(self, incident_id: str, status: str) -> CorrelatedIncident | None:
-        if status not in {"open", "acknowledged", "resolved"}:
-            raise ValueError("status must be open, acknowledged, or resolved")
+        if status == "resolved":
+            raise ValueError("Incidents can only be resolved by verifying the fix against live Okta and Kubernetes")
+        if status not in {"open", "acknowledged"}:
+            raise ValueError("status must be open or acknowledged")
         for inc in self.incidents:
             if inc.id == incident_id:
-                inc.status = status
-                self.audit.append("incident.status", {"incident_id": incident_id, "status": status})
-                self.save()
+                if inc.status != status:
+                    previous = inc.status
+                    inc.status = status
+                    inc.verification = {}
+                    self.audit.append("incident.status", {"incident_id": incident_id, "previous_status": previous, "status": status})
+                    self.save()
                 return inc
         return None
 
@@ -378,6 +412,15 @@ class Workspace:
         for i in self.incidents:
             inc_sev[i.severity] = inc_sev.get(i.severity, 0) + 1
 
+        active_incidents = [i for i in self.incidents if i.status != "resolved"]
+        active_findings = [f for f in self.findings if f.status != "resolved"]
+        active_inc_sev = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+        active_find_sev = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+        for i in active_incidents:
+            active_inc_sev[i.severity] = active_inc_sev.get(i.severity, 0) + 1
+        for f in active_findings:
+            active_find_sev[f.severity] = active_find_sev.get(f.severity, 0) + 1
+
         cluster_risk: dict[str, dict[str, int]] = {}
         for c in self.clusters:
             cluster_risk[c.cluster_name] = {"paths": 0, "privileged_paths": 0, "findings": 0, "incidents": 0}
@@ -392,6 +435,15 @@ class Workspace:
         for i in self.incidents:
             if i.cluster in cluster_risk:
                 cluster_risk[i.cluster]["incidents"] += 1
+        for row in cluster_risk.values():
+            row["unresolved_incidents"] = 0
+            row["unresolved_findings"] = 0
+        for i in active_incidents:
+            if i.cluster in cluster_risk:
+                cluster_risk[i.cluster]["unresolved_incidents"] += 1
+        for f in active_findings:
+            if f.cluster in cluster_risk:
+                cluster_risk[f.cluster]["unresolved_findings"] += 1
 
         priv_users = {p.user_email for p in self.access_paths if p.risk_level in {"critical", "high"}}
         priv_without_fido = {
@@ -415,6 +467,10 @@ class Workspace:
                 "privileged_users_without_fido2": len(priv_without_fido),
                 "findings": len(self.findings),
                 "incidents": len(self.incidents),
+                "unresolved_incidents": len(active_incidents),
+                "resolved_incidents": len(self.incidents) - len(active_incidents),
+                "unresolved_findings": len(active_findings),
+                "resolved_findings": len(self.findings) - len(active_findings),
                 "detections_total": len(self.detections),
                 "detections_validated": sum(1 for d in self.detections if d.validated),
             },
@@ -422,6 +478,8 @@ class Workspace:
             "capabilities": dict(sorted(cap_counts.items(), key=lambda kv: -kv[1])),
             "findings_by_severity": sev_counts,
             "incidents_by_severity": inc_sev,
+            "unresolved_incidents_by_severity": active_inc_sev,
+            "unresolved_findings_by_severity": active_find_sev,
             "cluster_risk": cluster_risk,
             "audit_chain": self.audit.verify(),
             "live_meta": self.live_meta,

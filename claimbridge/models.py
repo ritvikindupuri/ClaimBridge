@@ -212,6 +212,8 @@ class PostureFinding:
     evidence: dict[str, Any] = field(default_factory=dict)
     remediation: str = ""
     remediation_yaml: str = ""
+    status: str = "open"  # open, resolved after a live verification
+    verification: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -231,6 +233,7 @@ class CorrelatedIncident:
     summary: str = ""
     timeline: list[dict[str, Any]] = field(default_factory=list)
     recommended_actions: list[str] = field(default_factory=list)
+    verification: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

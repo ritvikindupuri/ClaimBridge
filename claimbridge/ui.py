@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .assistant import ask_assistant
 from .models import to_dict
 from .workspace import Workspace
+from .verification import VerificationSources, verify_fix
 
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -38,8 +40,11 @@ def create_server(
     port: int = 8475,
     workspaces: dict[str, Workspace] | None = None,
     default_workspace: str = "",
+    verification_sources: VerificationSources | None = None,
 ) -> ThreadingHTTPServer:
+    sources = verification_sources or VerificationSources()
     registry: dict[str, Workspace] = dict(workspaces or {})
+    lock = threading.RLock()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
@@ -147,10 +152,6 @@ def create_server(
             body = self._read_json()
             workspace_ = self._workspace(parse_qs(parsed.query))
 
-            if path == "/api/demo/load":
-                summary = workspace_.load_demo()
-                self._send_json({"ok": True, "summary": summary})
-                return
             if path == "/api/audit/run":
                 window = int(body.get("window_minutes") or workspace_.window_minutes)
                 summary = workspace_.run_full_audit(window_minutes=window)
@@ -164,6 +165,17 @@ def create_server(
                     return
                 self._send_json(ask_assistant(workspace_, question, use_llm=use_llm))
                 return
+            if path.startswith(("/api/incidents/", "/api/findings/")) and path.endswith("/verify"):
+                parts = path.strip("/").split("/")
+                if len(parts) == 4:
+                    kind = "finding" if parts[1] == "findings" else "incident"
+                    result = verify_fix(workspace_, kind, unquote(parts[2]), sources)
+                    if result is None:
+                        self._send_json({"error": f"{kind.title()} not found"}, status=404)
+                    else:
+                        self._send_json(result)
+                    return
+
             if path.startswith("/api/incidents/") and path.endswith("/status"):
                 parts = path.strip("/").split("/")
                 if len(parts) == 4:
@@ -182,6 +194,14 @@ def create_server(
 
             self._send_json({"error": "Not found"}, status=404)
 
+    def locked(method: Any) -> Any:
+        def wrapper(self: Any) -> None:
+            with lock:
+                method(self)
+        return wrapper
+
+    Handler.do_GET = locked(Handler.do_GET)  # type: ignore[method-assign]
+    Handler.do_POST = locked(Handler.do_POST)  # type: ignore[method-assign]
     return ThreadingHTTPServer((host, port), Handler)
 
 
@@ -191,6 +211,7 @@ def serve_ui(
     port: int = 8475,
     workspaces_dir: str | Path | None = None,
     default_workspace: str = "",
+    verification_sources: VerificationSources | None = None,
 ) -> None:
     registry = discover_workspaces(workspaces_dir)
     server = create_server(
@@ -199,6 +220,7 @@ def serve_ui(
         port=port,
         workspaces=registry,
         default_workspace=default_workspace,
+        verification_sources=verification_sources,
     )
     if registry:
         print("Dashboard workspaces: " + ", ".join(f"{n} ({w.organization})" for n, w in registry.items()))
