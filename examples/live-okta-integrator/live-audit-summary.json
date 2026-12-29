@@ -1,0 +1,153 @@
+{
+  "organization": "Live: integrator-4615973",
+  "updated_at": "2026-12-29T16:34:08.742259+00:00",
+  "window_minutes": 30,
+  "counts": {
+    "users": 9,
+    "groups": 6,
+    "clusters": 1,
+    "okta_logs": 83,
+    "k8s_logs": 23,
+    "access_paths": 13,
+    "privileged_users": 7,
+    "privileged_users_without_fido2": 7,
+    "findings": 10,
+    "incidents": 13,
+    "detections_total": 8,
+    "detections_validated": 8
+  },
+  "mfa_posture": {
+    "phishing_resistant": 1,
+    "push_or_totp": 0,
+    "weak_sms_or_email": 0,
+    "none": 8
+  },
+  "capabilities": {
+    "secrets:read": 6,
+    "pods/exec": 6,
+    "pods/attach": 6,
+    "impersonate": 4,
+    "secrets:write": 4,
+    "privileged-pod-create": 4,
+    "workloads:write": 4,
+    "cluster-admin": 3
+  },
+  "findings_by_severity": {
+    "critical": 5,
+    "high": 5,
+    "medium": 0,
+    "low": 0
+  },
+  "incidents_by_severity": {
+    "critical": 6,
+    "high": 7,
+    "medium": 0,
+    "low": 0
+  },
+  "cluster_risk": {
+    "claimbridge-live": {
+      "paths": 13,
+      "privileged_paths": 9,
+      "findings": 9,
+      "incidents": 13
+    }
+  },
+  "audit_chain": {
+    "valid": true,
+    "entries": 6,
+    "head_hash": "4e0bf8974f799f0be6a3f941d6df5736afa1b84e89c36cb6cafbfe02446c1a1f"
+  },
+  "live_meta": {
+    "source": "okta_live_api",
+    "org_url": "https://integrator-4615973.okta.com",
+    "pulled_at": "2026-12-29T16:34:07.728825+00:00",
+    "since": "2026-12-29T16:20:00Z",
+    "api_calls": 43,
+    "warnings": [],
+    "users": 9,
+    "groups": 6,
+    "apps": 8,
+    "oidc_apps": 1,
+    "logs": 83
+  },
+  "sigma_hits": [
+    {
+      "id": "CB-SIG-001",
+      "title": "Okta MFA Push Fatigue Denial Burst",
+      "layer": "okta",
+      "matches": 0,
+      "subjects": []
+    },
+    {
+      "id": "CB-SIG-002",
+      "title": "Okta Privileged Kubernetes Group Membership Grant",
+      "layer": "okta",
+      "matches": 10,
+      "subjects": [
+        "k8s-cluster-admins",
+        "k8s-developers",
+        "k8s-readonly"
+      ]
+    },
+    {
+      "id": "CB-SIG-003",
+      "title": "Okta New MFA Factor Activated",
+      "layer": "okta",
+      "matches": 8,
+      "subjects": [
+        "alex.rivera@mail.grokbot.com",
+        "casey.morgan@mail.grokbot.com",
+        "devon.brooks@mail.grokbot.com",
+        "jordan.lee@mail.grokbot.com",
+        "maya.chen@mail.grokbot.com",
+        "priya.shah@mail.grokbot.com",
+        "riley.nguyen@mail.grokbot.com",
+        "sam.okafor@mail.grokbot.com"
+      ]
+    },
+    {
+      "id": "CB-SIG-004",
+      "title": "Okta OIDC Authorization Server Claim Modified",
+      "layer": "okta",
+      "matches": 0,
+      "subjects": []
+    },
+    {
+      "id": "CB-SIG-005",
+      "title": "Kubernetes Pod Exec by OIDC User",
+      "layer": "kubernetes",
+      "matches": 0,
+      "subjects": []
+    },
+    {
+      "id": "CB-SIG-006",
+      "title": "Kubernetes Secrets Bulk List by OIDC Identity",
+      "layer": "kubernetes",
+      "matches": 4,
+      "subjects": [
+        "oidc:casey.morgan@mail.grokbot.com",
+        "oidc:devon.brooks@mail.grokbot.com",
+        "oidc:maya.chen@mail.grokbot.com",
+        "oidc:riley.nguyen@mail.grokbot.com"
+      ]
+    },
+    {
+      "id": "CB-SIG-007",
+      "title": "Kubernetes ClusterRoleBinding Created or Patched by OIDC User",
+      "layer": "kubernetes",
+      "matches": 1,
+      "subjects": [
+        "oidc:casey.morgan@mail.grokbot.com"
+      ]
+    },
+    {
+      "id": "CB-SIG-008",
+      "title": "Cross-Layer Post-Grant Privileged Pod Creation",
+      "layer": "cross_layer",
+      "matches": 1,
+      "subjects": [
+        "oidc:casey.morgan@mail.grokbot.com"
+      ]
+    }
+  ]
+}

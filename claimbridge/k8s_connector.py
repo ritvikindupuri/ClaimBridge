@@ -188,6 +188,12 @@ def parse_k8s_audit_event(raw: dict[str, Any], default_cluster: str = "prod-us-e
     """Parse either an official audit.k8s.io/v1 Event JSON object or a normalized ClaimBridge event."""
     if "auditID" in raw or "objectRef" in raw:
         user = raw.get("user") or {}
+        # Impersonated requests (kubectl --as/--as-group, or service-account impersonation)
+        # record the impersonator in "user" and the effective identity in "impersonatedUser".
+        # Authorization is decided for the effective identity, so attribute the event to it.
+        impersonated = raw.get("impersonatedUser")
+        if isinstance(impersonated, dict) and impersonated.get("username"):
+            user = impersonated
         obj = raw.get("objectRef") or {}
         resp = raw.get("responseStatus") or {}
         source_ips = raw.get("sourceIPs") or []
@@ -246,17 +252,33 @@ def parse_k8s_audit_event(raw: dict[str, Any], default_cluster: str = "prod-us-e
     )
 
 
+def dedupe_audit_stages(raws: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep one record per auditID: long-running requests (exec, attach, watch) are logged
+    at ResponseStarted and again at ResponseComplete (or Panic). Prefer the final stage."""
+    final_ids = {
+        str(r.get("auditID"))
+        for r in raws
+        if r.get("auditID") and str(r.get("stage") or "") in {"ResponseComplete", "Panic"}
+    }
+    out: list[dict[str, Any]] = []
+    for r in raws:
+        aid = str(r.get("auditID") or "")
+        if aid and aid in final_ids and str(r.get("stage") or "") == "ResponseStarted":
+            continue
+        out.append(r)
+    return out
+
+
 def load_k8s_audit_logs(path: Path, default_cluster: str = "prod-us-east-1") -> list[K8sAuditEvent]:
-    events: list[K8sAuditEvent] = []
+    raws: list[dict[str, Any]] = []
     text = path.read_text(encoding="utf-8").strip()
     if not text:
-        return events
+        return []
     if text.startswith("["):
-        for item in json.loads(text):
-            events.append(parse_k8s_audit_event(item, default_cluster=default_cluster))
-        return events
-    for line in text.splitlines():
-        line = line.strip()
-        if line:
-            events.append(parse_k8s_audit_event(json.loads(line), default_cluster=default_cluster))
-    return events
+        raws = [item for item in json.loads(text) if isinstance(item, dict)]
+    else:
+        for line in text.splitlines():
+            line = line.strip()
+            if line:
+                raws.append(json.loads(line))
+    return [parse_k8s_audit_event(item, default_cluster=default_cluster) for item in dedupe_audit_stages(raws)]

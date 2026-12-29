@@ -18,7 +18,29 @@ from .workspace import Workspace
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
 
-def create_server(workspace: Workspace, host: str = "127.0.0.1", port: int = 8475) -> ThreadingHTTPServer:
+def discover_workspaces(workspaces_dir: str | Path | None) -> dict[str, Workspace]:
+    """Load every <dir>/<name>/state.json as a named dashboard workspace."""
+    found: dict[str, Workspace] = {}
+    if not workspaces_dir:
+        return found
+    root = Path(workspaces_dir).expanduser().resolve()
+    if not root.is_dir():
+        return found
+    for child in sorted(root.iterdir()):
+        if child.is_dir() and (child / "state.json").is_file():
+            found[child.name] = Workspace(child)
+    return found
+
+
+def create_server(
+    workspace: Workspace,
+    host: str = "127.0.0.1",
+    port: int = 8475,
+    workspaces: dict[str, Workspace] | None = None,
+    default_workspace: str = "",
+) -> ThreadingHTTPServer:
+    registry: dict[str, Workspace] = dict(workspaces or {})
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             return
@@ -55,25 +77,47 @@ def create_server(workspace: Workspace, host: str = "127.0.0.1", port: int = 847
             self.end_headers()
             self.wfile.write(body)
 
+        def _workspace(self, qs: dict[str, list[str]]) -> Workspace:
+            name = (qs.get("workspace") or [""])[0]
+            if name and name in registry:
+                return registry[name]
+            if not name and default_workspace and default_workspace in registry:
+                return registry[default_workspace]
+            return workspace
+
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
             qs = parse_qs(parsed.query)
+            workspace_ = self._workspace(qs)
+
+            if path == "/api/workspaces":
+                items = [
+                    {
+                        "name": name,
+                        "organization": w.organization,
+                        "live": bool(w.live_meta),
+                        "updated_at": w.updated_at,
+                    }
+                    for name, w in registry.items()
+                ]
+                self._send_json({"workspaces": items, "default": default_workspace or (items[0]["name"] if items else "")})
+                return
 
             if path == "/api/health":
-                self._send_json({"ok": True, "organization": workspace.organization})
+                self._send_json({"ok": True, "organization": workspace_.organization})
                 return
             if path == "/api/overview":
                 self._send_json(
                     {
-                        "summary": workspace.summary(),
-                        "clusters": to_dict(workspace.clusters),
-                        "oidc_configs": to_dict(workspace.oidc_configs),
+                        "summary": workspace_.summary(),
+                        "clusters": to_dict(workspace_.clusters),
+                        "oidc_configs": to_dict(workspace_.oidc_configs),
                     }
                 )
                 return
             if path == "/api/paths":
-                rows = workspace.access_paths
+                rows = workspace_.access_paths
                 cluster = (qs.get("cluster") or [""])[0]
                 risk = (qs.get("risk") or [""])[0]
                 if cluster:
@@ -83,16 +127,16 @@ def create_server(workspace: Workspace, host: str = "127.0.0.1", port: int = 847
                 self._send_json({"access_paths": to_dict(rows)})
                 return
             if path == "/api/findings":
-                self._send_json({"findings": to_dict(workspace.findings)})
+                self._send_json({"findings": to_dict(workspace_.findings)})
                 return
             if path == "/api/incidents":
-                self._send_json({"incidents": to_dict(workspace.incidents)})
+                self._send_json({"incidents": to_dict(workspace_.incidents)})
                 return
             if path == "/api/detections":
-                self._send_json({"detections": to_dict(workspace.detections)})
+                self._send_json({"detections": to_dict(workspace_.detections)})
                 return
             if path == "/api/audit":
-                self._send_json({"verification": workspace.audit.verify(), "entries": workspace.audit.entries()[-50:]})
+                self._send_json({"verification": workspace_.audit.verify(), "entries": workspace_.audit.entries()[-50:]})
                 return
 
             self._serve_static(path)
@@ -101,14 +145,15 @@ def create_server(workspace: Workspace, host: str = "127.0.0.1", port: int = 847
             parsed = urlparse(self.path)
             path = parsed.path
             body = self._read_json()
+            workspace_ = self._workspace(parse_qs(parsed.query))
 
             if path == "/api/demo/load":
-                summary = workspace.load_demo()
+                summary = workspace_.load_demo()
                 self._send_json({"ok": True, "summary": summary})
                 return
             if path == "/api/audit/run":
-                window = int(body.get("window_minutes") or workspace.window_minutes)
-                summary = workspace.run_full_audit(window_minutes=window)
+                window = int(body.get("window_minutes") or workspace_.window_minutes)
+                summary = workspace_.run_full_audit(window_minutes=window)
                 self._send_json({"ok": True, "summary": summary})
                 return
             if path == "/api/assistant":
@@ -117,7 +162,7 @@ def create_server(workspace: Workspace, host: str = "127.0.0.1", port: int = 847
                 if not question:
                     self._send_json({"error": "question is required"}, status=400)
                     return
-                self._send_json(ask_assistant(workspace, question, use_llm=use_llm))
+                self._send_json(ask_assistant(workspace_, question, use_llm=use_llm))
                 return
             if path.startswith("/api/incidents/") and path.endswith("/status"):
                 parts = path.strip("/").split("/")
@@ -125,7 +170,7 @@ def create_server(workspace: Workspace, host: str = "127.0.0.1", port: int = 847
                     inc_id = parts[2]
                     status = str(body.get("status") or "")
                     try:
-                        updated = workspace.update_incident_status(inc_id, status)
+                        updated = workspace_.update_incident_status(inc_id, status)
                     except ValueError as exc:
                         self._send_json({"error": str(exc)}, status=400)
                         return
@@ -140,8 +185,23 @@ def create_server(workspace: Workspace, host: str = "127.0.0.1", port: int = 847
     return ThreadingHTTPServer((host, port), Handler)
 
 
-def serve_ui(workspace: Workspace, host: str = "127.0.0.1", port: int = 8475) -> None:
-    server = create_server(workspace, host=host, port=port)
+def serve_ui(
+    workspace: Workspace,
+    host: str = "127.0.0.1",
+    port: int = 8475,
+    workspaces_dir: str | Path | None = None,
+    default_workspace: str = "",
+) -> None:
+    registry = discover_workspaces(workspaces_dir)
+    server = create_server(
+        workspace,
+        host=host,
+        port=port,
+        workspaces=registry,
+        default_workspace=default_workspace,
+    )
+    if registry:
+        print("Dashboard workspaces: " + ", ".join(f"{n} ({w.organization})" for n, w in registry.items()))
     print(f"ClaimBridge dashboard running at http://{host}:{port}")
     try:
         server.serve_forever()

@@ -1,0 +1,10 @@
+apiVersion: audit.k8s.io/v1
+kind: Policy
+rules:
+  - level: RequestResponse
+    resources:
+      - group: ""
+        resources: ["pods", "pods/exec", "pods/attach", "secrets"]
+      - group: "rbac.authorization.k8s.io"
+        resources: ["clusterrolebindings", "rolebindings"]
+  - level: Metadata

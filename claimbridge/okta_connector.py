@@ -39,6 +39,8 @@ class OktaClient:
         self.org_url = raw_url
         self.api_token = (api_token or os.environ.get("OKTA_API_TOKEN", "")).strip()
         self.timeout = timeout
+        self.request_count = 0
+        self.warnings: list[str] = []
 
     @property
     def configured(self) -> bool:
@@ -58,86 +60,152 @@ class OktaClient:
             },
             method="GET",
         )
+        self.request_count += 1
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
             body = resp.read().decode("utf-8")
             headers = {k.lower(): v for k, v in resp.headers.items()}
             return json.loads(body), headers
 
     def _paginate(self, path: str, max_pages: int = 20) -> list[dict[str, Any]]:
+        """Follow RFC 5988 Link rel="next" pages.
+
+        The Okta System Log API always returns a rel="next" polling link, so an empty
+        page marks the end of the currently available results and stops pagination.
+        """
         results: list[dict[str, Any]] = []
         next_url: str | None = path
+        seen: set[str] = set()
         pages = 0
-        while next_url and pages < max_pages:
+        while next_url and pages < max_pages and next_url not in seen:
+            seen.add(next_url)
             data, headers = self._get_json(next_url)
+            page_items: list[dict[str, Any]] = []
             if isinstance(data, list):
-                results.extend(data)
+                page_items = [d for d in data if isinstance(d, dict)]
             elif isinstance(data, dict):
-                results.append(data)
+                page_items = [data]
+            results.extend(page_items)
             pages += 1
+            if not page_items:
+                break
             link = headers.get("link", "")
             m = _NEXT_LINK_RE.search(link)
             next_url = m.group(1) if m else None
         return results
 
-    def fetch_snapshot(self, since: str | None = None, log_limit: int = 200) -> dict[str, Any]:
-        """Pull users, factors, groups, group rules, OIDC auth servers, and system logs."""
+    def _optional(self, path: str, label: str, max_pages: int = 20) -> list[dict[str, Any]]:
+        try:
+            return self._paginate(path, max_pages=max_pages)
+        except urllib.error.HTTPError as exc:
+            self.warnings.append(f"{label}: HTTP {exc.code}")
+            return []
+        except (urllib.error.URLError, TimeoutError) as exc:
+            self.warnings.append(f"{label}: {type(exc).__name__}")
+            return []
+
+    def fetch_snapshot(self, since: str | None = None, log_limit: int = 1000) -> dict[str, Any]:
+        """Pull users, factors, admin roles, groups, group rules, apps, OIDC claims, and System Log."""
         if not self.configured:
             raise ValueError("OKTA_ORG_URL and OKTA_API_TOKEN are required for live Okta ingestion")
+        self.request_count = 0
+        self.warnings = []
 
         raw_users = self._paginate("/api/v1/users?limit=200")
+        # Deactivated users are hidden from the default listing; pull them explicitly so
+        # stale Kubernetes bindings for deprovisioned identities are still evaluated.
+        known_ids = {u.get("id") for u in raw_users}
+        for status in ("DEPROVISIONED", "SUSPENDED"):
+            extra = self._optional(
+                f"/api/v1/users?limit=200&filter={urllib.parse.quote(f'status eq "{status}"')}",
+                f"users[{status}]",
+            )
+            for u in extra:
+                if u.get("id") not in known_ids:
+                    raw_users.append(u)
+                    known_ids.add(u.get("id"))
+
         raw_groups = self._paginate("/api/v1/groups?limit=200")
-        try:
-            raw_rules = self._paginate("/api/v1/groups/rules?limit=200")
-        except urllib.error.HTTPError:
-            raw_rules = []
+        raw_rules = self._optional("/api/v1/groups/rules?limit=200", "group rules")
 
         group_members: dict[str, list[str]] = {}
         for g in raw_groups:
             gid = g.get("id", "")
             if not gid:
                 continue
-            try:
-                members = self._paginate(f"/api/v1/groups/{gid}/users?limit=200")
-                group_members[gid] = [
-                    (m.get("profile", {}).get("email") or m.get("profile", {}).get("login") or m.get("id", ""))
-                    for m in members
-                ]
-            except urllib.error.HTTPError:
-                group_members[gid] = []
+            members = self._optional(f"/api/v1/groups/{gid}/users?limit=200", f"group members {gid}")
+            group_members[gid] = [
+                (m.get("profile", {}).get("email") or m.get("profile", {}).get("login") or m.get("id", ""))
+                for m in members
+            ]
 
         user_factors: dict[str, list[dict[str, Any]]] = {}
+        user_roles: dict[str, list[dict[str, Any]]] = {}
         for u in raw_users:
             uid = u.get("id", "")
             if not uid:
                 continue
-            try:
-                user_factors[uid] = self._paginate(f"/api/v1/users/{uid}/factors")
-            except urllib.error.HTTPError:
-                user_factors[uid] = []
+            user_factors[uid] = self._optional(f"/api/v1/users/{uid}/factors", f"factors {uid}")
+            user_roles[uid] = self._optional(f"/api/v1/users/{uid}/roles", f"roles {uid}")
 
-        try:
-            raw_auth_servers = self._paginate("/api/v1/authorizationServers")
-        except urllib.error.HTTPError:
-            raw_auth_servers = []
+        raw_apps = self._optional("/api/v1/apps?limit=200", "apps")
+        app_groups: dict[str, list[str]] = {}
+        for a in raw_apps:
+            aid = a.get("id", "")
+            if aid and a.get("signOnMode") == "OPENID_CONNECT":
+                assigned = self._optional(f"/api/v1/apps/{aid}/groups?limit=200", f"app groups {aid}")
+                app_groups[aid] = [str(x.get("id") or "") for x in assigned]
+
+        raw_auth_servers = self._optional("/api/v1/authorizationServers", "authorization servers")
+        auth_server_claims: dict[str, list[dict[str, Any]]] = {}
+        auth_server_policies: dict[str, list[dict[str, Any]]] = {}
+        for srv in raw_auth_servers:
+            sid = str(srv.get("id") or "")
+            if not sid:
+                continue
+            auth_server_claims[sid] = self._optional(
+                f"/api/v1/authorizationServers/{sid}/claims", f"claims {sid}"
+            )
+            policies = self._optional(f"/api/v1/authorizationServers/{sid}/policies", f"policies {sid}")
+            for pol in policies:
+                pid = str(pol.get("id") or "")
+                if pid:
+                    pol["_rules"] = self._optional(
+                        f"/api/v1/authorizationServers/{sid}/policies/{pid}/rules", f"policy rules {pid}"
+                    )
+            auth_server_policies[sid] = policies
 
         log_query = f"/api/v1/logs?limit={log_limit}"
         if since:
             log_query += f"&since={urllib.parse.quote(since)}"
-        try:
-            raw_logs = self._paginate(log_query, max_pages=5)
-        except urllib.error.HTTPError:
-            raw_logs = []
+        raw_logs = self._optional(log_query, "system log", max_pages=50)
+        deduped: list[dict[str, Any]] = []
+        seen_uuids: set[str] = set()
+        for ev in raw_logs:
+            key = str(ev.get("uuid") or "")
+            if key and key in seen_uuids:
+                continue
+            seen_uuids.add(key)
+            deduped.append(ev)
 
         return {
             "source": "okta_live_api",
             "org_url": self.org_url,
+            "pulled_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "since": since or "",
+            "api_calls": self.request_count,
+            "warnings": list(self.warnings),
             "raw_users": raw_users,
             "raw_groups": raw_groups,
             "group_members": group_members,
             "raw_rules": raw_rules,
             "user_factors": user_factors,
+            "user_roles": user_roles,
+            "raw_apps": raw_apps,
+            "app_groups": app_groups,
             "raw_auth_servers": raw_auth_servers,
-            "raw_logs": raw_logs,
+            "auth_server_claims": auth_server_claims,
+            "auth_server_policies": auth_server_policies,
+            "raw_logs": deduped,
         }
 
 
@@ -197,6 +265,116 @@ def parse_okta_log_event(raw: dict[str, Any]) -> OktaLogEvent:
     )
 
 
+
+def _minutes(value: Any, unit: Any) -> int | None:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    u = str(unit or "MINUTES").upper()
+    if u.startswith("HOUR"):
+        return n * 60
+    if u.startswith("DAY"):
+        return n * 1440
+    return n
+
+
+def _token_lifetimes(policies: list[dict[str, Any]]) -> tuple[int | None, int | None]:
+    """Return (access_token_minutes, id_token_minutes) from the default ACTIVE policy rule."""
+    access: int | None = None
+    ident: int | None = None
+    for pol in policies:
+        if str(pol.get("status") or "ACTIVE").upper() != "ACTIVE":
+            continue
+        for rule in pol.get("_rules") or []:
+            if str(rule.get("status") or "ACTIVE").upper() != "ACTIVE":
+                continue
+            token = ((rule.get("actions") or {}).get("token") or {})
+            a = _minutes(token.get("accessTokenLifetimeMinutes"), "MINUTES")
+            i = token.get("idTokenLifetimeMinutes")
+            if i is None:
+                lifetime = token.get("maxSessionLifetimeMinutes")
+                i_min = _minutes(lifetime, "MINUTES")
+            else:
+                i_min = _minutes(i, "MINUTES")
+            if a is not None and access is None:
+                access = a
+            if i_min is not None and ident is None:
+                ident = i_min
+    return access, ident
+
+
+def _oidc_configs_from_live(data: dict[str, Any], group_id_to_name: dict[str, str]) -> list[OktaOidcConfig]:
+    """Build OIDC claim configs from live authorization servers, their groups claims, and OIDC apps.
+
+    Groups claims live on the authorization server (claimType IDENTITY = ID token,
+    RESOURCE = access token). Each custom OIDC app integration is paired with the
+    groups claim so the dashboard names the Kubernetes application.
+    """
+    configs: list[OktaOidcConfig] = []
+    claims_map: dict[str, list[dict[str, Any]]] = data.get("auth_server_claims") or {}
+    policies_map: dict[str, list[dict[str, Any]]] = data.get("auth_server_policies") or {}
+    apps = [
+        a
+        for a in (data.get("raw_apps") or [])
+        if a.get("signOnMode") == "OPENID_CONNECT"
+        and str(a.get("name") or "") not in {"saasure", "okta_enduser", "okta_browser_plugin", "okta_iga"}
+        and not str(a.get("name") or "").startswith("okta_")
+        and str(a.get("name") or "") != "flow"
+    ]
+    servers = data.get("raw_auth_servers") or []
+    for srv in servers:
+        sid = str(srv.get("id") or "default")
+        claims = claims_map.get(sid)
+        access_min, id_min = _token_lifetimes(policies_map.get(sid) or [])
+        group_claims = [
+            c for c in (claims or [])
+            if str(c.get("valueType") or "").upper() == "GROUPS" and str(c.get("status") or "ACTIVE").upper() == "ACTIVE"
+        ]
+        if claims is None and "auth_server_claims" not in data:
+            # Older snapshots without claim detail: keep previous behavior.
+            group_claims = []
+            claims = []
+        chosen = sorted(group_claims, key=lambda c: 0 if str(c.get("claimType")).upper() == "IDENTITY" else 1)
+        targets = apps or [None]
+        if not chosen:
+            for app in targets:
+                label = str((app or {}).get("label") or srv.get("name") or "Okta Auth Server")
+                configs.append(
+                    OktaOidcConfig(
+                        app_name=label,
+                        issuer_url=str(srv.get("issuer") or ""),
+                        auth_server_id=sid,
+                        client_id=str(((app or {}).get("credentials") or {}).get("oauthClient", {}).get("client_id") or srv.get("client_id") or ""),
+                        groups_claim_name="(no groups claim configured)",
+                        groups_claim_filter_type="NONE",
+                        groups_claim_filter_value="(none)",
+                        access_token_lifetime_minutes=access_min or int(srv.get("access_token_lifetime_minutes") or 60),
+                        id_token_lifetime_minutes=id_min or int(srv.get("id_token_lifetime_minutes") or 60),
+                    )
+                )
+            continue
+        claim = chosen[0]
+        for app in targets:
+            label = str((app or {}).get("label") or srv.get("name") or "Okta Auth Server")
+            configs.append(
+                OktaOidcConfig(
+                    app_name=label,
+                    issuer_url=str(srv.get("issuer") or ""),
+                    auth_server_id=sid,
+                    client_id=str(((app or {}).get("credentials") or {}).get("oauthClient", {}).get("client_id") or ""),
+                    groups_claim_name=str(claim.get("name") or "groups"),
+                    groups_claim_filter_type=str(claim.get("group_filter_type") or "REGEX"),
+                    groups_claim_filter_value=str(claim.get("value") or ""),
+                    access_token_lifetime_minutes=access_min or 60,
+                    id_token_lifetime_minutes=id_min or 60,
+                    require_phishing_resistant_mfa=False,
+                    cluster_targets=[],
+                )
+            )
+    return configs
+
+
 def normalize_okta_snapshot(
     data: dict[str, Any],
 ) -> tuple[list[OktaUser], list[OktaGroup], list[OktaGroupRule], list[OktaOidcConfig], list[OktaLogEvent]]:
@@ -230,6 +408,7 @@ def normalize_okta_snapshot(
             )
 
         factors_map: dict[str, list[dict[str, Any]]] = data.get("user_factors") or {}
+        roles_map: dict[str, list[dict[str, Any]]] = data.get("user_roles") or {}
         for u in data.get("raw_users") or []:
             uid = str(u.get("id") or "")
             prof = u.get("profile") or {}
@@ -246,6 +425,9 @@ def normalize_okta_snapshot(
                 )
                 for f in raw_factors
             ]
+            assigned_roles = [
+                r for r in roles_map.get(uid, []) if str(r.get("status") or "ACTIVE").upper() == "ACTIVE"
+            ]
             users.append(
                 OktaUser(
                     id=uid,
@@ -258,7 +440,7 @@ def normalize_okta_snapshot(
                     groups=sorted(set(user_to_groups.get(email.lower(), []))),
                     mfa_factors=mfa,
                     last_login=str(u.get("lastLogin") or ""),
-                    is_okta_admin=bool(u.get("is_okta_admin", False)),
+                    is_okta_admin=bool(u.get("is_okta_admin", False)) or bool(assigned_roles),
                 )
             )
 
@@ -275,22 +457,7 @@ def normalize_okta_snapshot(
                 )
             )
 
-        for srv in data.get("raw_auth_servers") or []:
-            oidc_configs.append(
-                OktaOidcConfig(
-                    app_name=str(srv.get("name") or "Okta Auth Server"),
-                    issuer_url=str(srv.get("issuer") or ""),
-                    auth_server_id=str(srv.get("id") or "default"),
-                    client_id=str(srv.get("client_id") or ""),
-                    groups_claim_name=str(srv.get("groups_claim_name") or "groups"),
-                    groups_claim_filter_type=str(srv.get("groups_claim_filter_type") or "REGEX"),
-                    groups_claim_filter_value=str(srv.get("groups_claim_filter_value") or ".*"),
-                    access_token_lifetime_minutes=int(srv.get("access_token_lifetime_minutes") or 60),
-                    id_token_lifetime_minutes=int(srv.get("id_token_lifetime_minutes") or 60),
-                    require_phishing_resistant_mfa=bool(srv.get("require_phishing_resistant_mfa", False)),
-                    cluster_targets=list(srv.get("cluster_targets") or []),
-                )
-            )
+        oidc_configs.extend(_oidc_configs_from_live(data, group_id_to_name))
 
         for raw_ev in data.get("raw_logs") or []:
             logs.append(parse_okta_log_event(raw_ev))

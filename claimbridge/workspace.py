@@ -68,6 +68,8 @@ class Workspace:
         self.findings: list[PostureFinding] = []
         self.incidents: list[CorrelatedIncident] = []
         self.detections: list[DetectionRule] = []
+        self.live_meta: dict[str, Any] = {}
+        self.last_live_snapshot: dict[str, Any] | None = None
 
         if self.state_path.exists():
             self.load()
@@ -78,6 +80,7 @@ class Workspace:
             "organization": self.organization,
             "updated_at": self.updated_at,
             "window_minutes": self.window_minutes,
+            "live_meta": self.live_meta,
             "okta": {
                 "users": to_dict(self.users),
                 "groups": to_dict(self.groups),
@@ -107,6 +110,7 @@ class Workspace:
         self.organization = str(data.get("organization") or "Workspace")
         self.updated_at = str(data.get("updated_at") or "")
         self.window_minutes = int(data.get("window_minutes") or 30)
+        self.live_meta = dict(data.get("live_meta") or {})
 
         okta = data.get("okta") or {}
         self.users, self.groups, self.group_rules, self.oidc_configs, self.okta_logs = normalize_okta_snapshot(okta)
@@ -210,6 +214,7 @@ class Workspace:
     def ingest_okta_live(self, org_url: str | None = None, api_token: str | None = None, since: str | None = None) -> dict[str, Any]:
         client = OktaClient(org_url=org_url, api_token=api_token)
         snapshot = client.fetch_snapshot(since=since)
+        self.last_live_snapshot = snapshot
         users, groups, rules, oidc, logs = normalize_okta_snapshot(snapshot)
         self.users = users
         self.groups = groups
@@ -217,13 +222,39 @@ class Workspace:
         if oidc:
             self.oidc_configs = oidc
         self.okta_logs = logs
-        self.organization = client.org_url
+        host = client.org_url.split("://", 1)[-1]
+        subdomain = host.split(".", 1)[0] if host else "okta"
+        self.organization = f"Live: {subdomain}" if subdomain else client.org_url
+        self.live_meta = {
+            "source": "okta_live_api",
+            "org_url": client.org_url,
+            "pulled_at": snapshot.get("pulled_at", ""),
+            "since": since or "",
+            "api_calls": snapshot.get("api_calls", 0),
+            "warnings": snapshot.get("warnings", []),
+            "users": len(users),
+            "groups": len(groups),
+            "apps": len(snapshot.get("raw_apps") or []),
+            "oidc_apps": len(oidc),
+            "logs": len(logs),
+        }
         self.audit.append(
             "okta.ingest_live",
-            {"org_url": client.org_url, "users": len(users), "groups": len(groups), "logs": len(logs)},
+            {"org_url": client.org_url, "users": len(users), "groups": len(groups), "logs": len(logs), "api_calls": snapshot.get("api_calls", 0)},
         )
         self.save()
-        return {"users": len(users), "groups": len(groups), "group_rules": len(rules), "oidc_configs": len(oidc), "logs": len(logs)}
+        return {
+            "organization": self.organization,
+            "org_url": client.org_url,
+            "api_calls": snapshot.get("api_calls", 0),
+            "users": len(users),
+            "groups": len(groups),
+            "group_rules": len(rules),
+            "apps": len(snapshot.get("raw_apps") or []),
+            "oidc_configs": len(oidc),
+            "logs": len(logs),
+            "warnings": snapshot.get("warnings", []),
+        }
 
     def ingest_k8s_manifests(self, path: Path, cluster: str = "prod-us-east-1", environment: str = "production") -> dict[str, Any]:
         clusters, roles, bindings = load_k8s_manifests(path, cluster=cluster, environment=environment)
@@ -323,6 +354,11 @@ class Workspace:
             "remediations_exported": rem_count,
         }
 
+    def sigma_hits(self) -> list[dict[str, Any]]:
+        from .detections import evaluate_workspace_sigma_hits
+
+        return evaluate_workspace_sigma_hits(self.okta_logs, self.k8s_logs)
+
     def summary(self) -> dict[str, Any]:
         mfa_counts = {"phishing_resistant": 0, "push_or_totp": 0, "weak_sms_or_email": 0, "none": 0}
         for u in self.users:
@@ -388,4 +424,6 @@ class Workspace:
             "incidents_by_severity": inc_sev,
             "cluster_risk": cluster_risk,
             "audit_chain": self.audit.verify(),
+            "live_meta": self.live_meta,
+            "sigma_hits": self.sigma_hits(),
         }

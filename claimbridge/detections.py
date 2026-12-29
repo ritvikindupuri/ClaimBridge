@@ -408,3 +408,53 @@ def build_and_validate_detections() -> list[DetectionRule]:
             )
         )
     return rules
+
+
+def _flatten_okta_event(ev: Any) -> dict[str, Any]:
+    raw = ev.raw if isinstance(getattr(ev, "raw", None), dict) else {}
+    outcome = raw.get("outcome") if isinstance(raw.get("outcome"), dict) else {}
+    return {
+        "eventtype": ev.event_type,
+        "eventType": ev.event_type,
+        "outcome.result": outcome.get("result", ev.outcome),
+        "target.displayName": ev.target_group or ev.target_app or ev.target_email,
+        "actor": ev.actor_email,
+    }
+
+
+def _flatten_k8s_event(ev: Any) -> dict[str, Any]:
+    summary = ev.request_object_summary or {}
+    privileged = summary.get("privileged")
+    return {
+        "verb": ev.verb,
+        "objectRef.resource": ev.resource,
+        "objectRef.subresource": ev.subresource,
+        "user.username": ev.username,
+        "requestObject.privileged": "true" if privileged else "false",
+    }
+
+
+def evaluate_workspace_sigma_hits(okta_logs: list[Any], k8s_logs: list[Any]) -> list[dict[str, Any]]:
+    """Run each Sigma rule's selection against the events currently loaded in a workspace."""
+    okta_flat = [_flatten_okta_event(e) for e in okta_logs]
+    k8s_flat = [_flatten_k8s_event(e) for e in k8s_logs]
+    hits: list[dict[str, Any]] = []
+    for tpl in RULE_TEMPLATES:
+        pool = okta_flat if tpl.layer == "okta" else k8s_flat
+        matched = [e for e in pool if evaluate_sigma_yaml(tpl.sigma_yaml, e)]
+        subjects = sorted(
+            {
+                str(e.get("user.username") or e.get("target.displayName") or e.get("actor") or "")
+                for e in matched
+            }
+        )
+        hits.append(
+            {
+                "id": tpl.id,
+                "title": tpl.title,
+                "layer": tpl.layer,
+                "matches": len(matched),
+                "subjects": subjects,
+            }
+        )
+    return hits

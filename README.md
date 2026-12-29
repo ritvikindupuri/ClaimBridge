@@ -150,6 +150,10 @@ claimbridge detections
 ```bash
 claimbridge ui --demo
 # Open http://127.0.0.1:8475
+
+# Serve several named workspaces (for example the Meridian demo and a live Okta pull)
+# with a workspace switcher in the dashboard header
+claimbridge ui --workspaces ./workspaces --default-workspace live
 ```
 
 ### 3. Ingest Real Okta & Kubernetes Data
@@ -159,6 +163,7 @@ claimbridge ui --demo
 export OKTA_ORG_URL="https://your-org.okta.com"
 export OKTA_API_TOKEN="your-readonly-token"
 claimbridge ingest-okta --live
+claimbridge okta pull --since 2026-12-29T00:00:00Z
 
 # Or offline Okta snapshot and System Logs
 claimbridge ingest-okta --file okta-snapshot.json
@@ -170,6 +175,7 @@ claimbridge ingest-k8s-audit ./k8s-audit.jsonl --cluster prod-us-east-1
 
 # Run full audit and export validated rules + YAML remediations
 claimbridge audit --window 30
+claimbridge audit --live --window 30
 claimbridge export ./claimbridge-export
 claimbridge verify-audit
 ```
@@ -185,7 +191,7 @@ claimbridge mcp --read-only
 
 ## Benchmarks & Audit Results
 
-ClaimBridge was validated across three dimensions: real public Kubernetes RBAC manifests (Argo CD v2.13.2, ingress-nginx v1.12.0, and cert-manager v1.16.2 totaling 2.34 MB of YAML), the bundled Meridian Cloud cross-layer scenario, and a live local HTTP stub exercising Okta API authentication and pagination.
+ClaimBridge was validated across three dimensions: real public Kubernetes RBAC manifests (Argo CD v2.13.2, ingress-nginx v1.12.0, and cert-manager v1.16.2 totaling 2.34 MB of YAML), the bundled Meridian Cloud cross-layer scenario, a live local HTTP stub exercising Okta API authentication and pagination, and a live pull from a real Okta Integrator organization.
 
 | Benchmark / Check | Result |
 |---|---|
@@ -193,7 +199,8 @@ ClaimBridge was validated across three dimensions: real public Kubernetes RBAC m
 | Meridian Cloud access-path & posture audit | **16 access paths**, **6 of 8** privileged users flagged for missing FIDO2/WebAuthn MFA, **12 posture findings** in **23.8 ms** |
 | Cross-layer log correlation | **4 of 4** multi-stage attack chains correlated across Okta System Logs and Kubernetes Audit Logs |
 | Sigma detection validation & pySigma export | **8/8 rules validated**, **0 false positives** on benign fixtures, **8/8 compiled** to Sentinel KQL and Splunk SPL via `pySigma` |
-| Automated test suite | **13/13 tests passing** + live MCP stdio handshake verified on Linux and Windows CI |
+| Live Okta Integrator validation | **43 Okta API calls**, **9 users**, **6 groups**, **83 System Log events**, **13 access paths**, **10 posture findings**, **13 correlated incidents** |
+| Automated test suite | **18/18 tests passing** + live MCP stdio handshake verified on Linux and Windows CI |
 
 See **[docs/RESULTS.md](docs/RESULTS.md)** for the full methodology, plain-English analysis, and dashboard screenshots backing up every number.
 
@@ -202,6 +209,6 @@ See **[docs/RESULTS.md](docs/RESULTS.md)** for the full methodology, plain-Engli
 ## Known Limits
 
 - **Read-only by design:** ClaimBridge never mutates Okta policies, group memberships, or live Kubernetes RBAC objects automatically; operators review and apply exported YAML diffs and Okta recommendations manually.
-- **No live production Okta tenant in CI:** The Okta REST API client (authentication headers, pagination, and normalization) is verified against a local HTTP stub server in automated tests rather than a live paid Okta tenant.
+- **No live Okta tenant in CI:** Automated tests verify the Okta REST API client against a local HTTP stub server. A separate live run against a free Okta Integrator org is documented in the results report; its lab users are fictional, and Kubernetes identities were simulated with impersonation rather than real OIDC logins.
 - **Short-lived token revocation visibility:** While ClaimBridge flags long OIDC token lifetimes and correlates post-suspension Kubernetes audit events, it cannot directly query in-memory token caches inside `kube-apiserver`.
 - **Synthetic log validation:** Built-in Sigma validation checks rules against curated attack-like and benign log fixtures to verify logic correctness; production SIEM deployments should still tune thresholds against tenant-specific baselines.

@@ -30,6 +30,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_okta.add_argument("--live", action="store_true", help="Pull directly from Okta REST API using OKTA_ORG_URL & OKTA_API_TOKEN")
     p_okta.add_argument("--since", default="", help="ISO timestamp filter for live Okta System Logs")
 
+    p_pull = sub.add_parser("okta", help="Okta operations")
+    okta_sub = p_pull.add_subparsers(dest="okta_command", required=True)
+    p_okta_pull = okta_sub.add_parser("pull", help="Pull users, groups, apps, factors, roles, OIDC claims, and System Log from live Okta")
+    p_okta_pull.add_argument("--since", default="", help="ISO timestamp; only System Log events published after this time")
+    p_okta_pull.add_argument("--save-snapshot", default="", help="Write the raw live snapshot JSON (contains no API token) to this path")
+
     p_k8s = sub.add_parser("ingest-k8s", help="Ingest Kubernetes RBAC and kube-apiserver OIDC manifests")
     p_k8s.add_argument("path", help="Path to YAML/JSON manifest file or directory")
     p_k8s.add_argument("--cluster", default="prod-us-east-1", help="Cluster name")
@@ -42,6 +48,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit = sub.add_parser("audit", help="Run access-path graph, posture audit, log correlation, and Sigma validation")
     p_audit.add_argument("--window", type=int, default=30, help="Correlation window in minutes (default: 30)")
     p_audit.add_argument("--json", action="store_true", dest="as_json", help="Print JSON output")
+    p_audit.add_argument("--live", action="store_true", help="Pull fresh data from the live Okta org before auditing")
+    p_audit.add_argument("--since", default="", help="ISO timestamp filter for live Okta System Logs (with --live)")
 
     p_corr = sub.add_parser("correlate", help="Show correlated Okta <-> Kubernetes incidents")
     p_corr.add_argument("--json", action="store_true", dest="as_json")
@@ -62,6 +70,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ui.add_argument("--host", default="127.0.0.1")
     p_ui.add_argument("--port", type=int, default=8475)
     p_ui.add_argument("--demo", action="store_true", help="Load the demo workspace if empty before starting")
+    p_ui.add_argument(
+        "--workspaces",
+        default="",
+        help="Directory holding named workspaces (<dir>/<name>/state.json) to offer in the dashboard switcher",
+    )
+    p_ui.add_argument("--default-workspace", default="", help="Named workspace shown first when --workspaces is used")
 
     p_mcp = sub.add_parser("mcp", help="Run the local stdio MCP server for AI assistants")
     p_mcp.add_argument("--read-only", action="store_true", help="Disable state-changing MCP tools")
@@ -84,6 +98,15 @@ def main(argv: list[str] | None = None) -> int:
             f"Validated Rules: {c['detections_validated']}/{c['detections_total']}"
         )
         return 0
+
+    if args.command == "okta":
+        if args.okta_command == "pull":
+            res = ws.ingest_okta_live(since=args.since or None)
+            if args.save_snapshot and ws.last_live_snapshot is not None:
+                Path(args.save_snapshot).write_text(json.dumps(ws.last_live_snapshot, indent=2), encoding="utf-8")
+                res["snapshot_saved"] = args.save_snapshot
+            print(json.dumps(res, indent=2))
+            return 0
 
     if args.command == "ingest-okta":
         if args.live:
@@ -112,7 +135,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "audit":
+        live_res = None
+        if args.live:
+            live_res = ws.ingest_okta_live(since=args.since or None)
         s = ws.run_full_audit(window_minutes=args.window)
+        if live_res is not None:
+            s["live_pull"] = live_res
         if args.as_json:
             print(json.dumps(s, indent=2))
         else:
@@ -162,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "ui":
         if args.demo and not ws.users:
             ws.load_demo()
-        serve_ui(ws, host=args.host, port=args.port)
+        serve_ui(ws, host=args.host, port=args.port, workspaces_dir=args.workspaces or None, default_workspace=args.default_workspace)
         return 0
 
     if args.command == "mcp":

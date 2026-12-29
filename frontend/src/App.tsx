@@ -166,14 +166,21 @@ export default function App() {
   const [question, setQuestion] = useState("");
   const [chat, setChat] = useState<{ role: "user" | "assistant"; text: string; meta?: string }[]>([]);
   const [asking, setAsking] = useState(false);
+  const [workspaces, setWorkspaces] = useState<{ name: string; organization: string; live: boolean }[]>([]);
+  const [workspace, setWorkspace] = useState<string>(() => new URLSearchParams(window.location.search).get("workspace") || "");
 
-  async function refreshAll() {
+  function withWorkspace(url: string, name: string = workspace) {
+    if (!name) return url;
+    return `${url}${url.includes("?") ? "&" : "?"}workspace=${encodeURIComponent(name)}`;
+  }
+
+  async function refreshAll(name: string = workspace) {
     const [ov, pa, fi, inc, det] = await Promise.all([
-      fetch("/api/overview").then((r) => r.json()),
-      fetch("/api/paths").then((r) => r.json()),
-      fetch("/api/findings").then((r) => r.json()),
-      fetch("/api/incidents").then((r) => r.json()),
-      fetch("/api/detections").then((r) => r.json()),
+      fetch(withWorkspace("/api/overview", name)).then((r) => r.json()),
+      fetch(withWorkspace("/api/paths", name)).then((r) => r.json()),
+      fetch(withWorkspace("/api/findings", name)).then((r) => r.json()),
+      fetch(withWorkspace("/api/incidents", name)).then((r) => r.json()),
+      fetch(withWorkspace("/api/detections", name)).then((r) => r.json()),
     ]);
     setSummary(ov.summary);
     setOidcConfigs(ov.oidc_configs || []);
@@ -190,13 +197,34 @@ export default function App() {
   }
 
   useEffect(() => {
-    refreshAll();
+    fetch("/api/workspaces")
+      .then((r) => r.json())
+      .then((data) => {
+        const list = data.workspaces || [];
+        setWorkspaces(list);
+        const fromUrl = new URLSearchParams(window.location.search).get("workspace") || "";
+        const initial = fromUrl && list.some((w: { name: string }) => w.name === fromUrl) ? fromUrl : data.default || "";
+        setWorkspace(initial);
+        refreshAll(initial);
+      })
+      .catch(() => refreshAll(""));
   }, []);
+
+  function switchWorkspace(name: string) {
+    setWorkspace(name);
+    setSelectedPath(null);
+    setSelectedIncident(null);
+    setChat([]);
+    const url = new URL(window.location.href);
+    url.searchParams.set("workspace", name);
+    window.history.replaceState(null, "", url.toString());
+    refreshAll(name);
+  }
 
   async function runAction(endpoint: string) {
     setBusy(true);
     try {
-      await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      await fetch(withWorkspace(endpoint), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       await refreshAll();
     } finally {
       setBusy(false);
@@ -204,7 +232,7 @@ export default function App() {
   }
 
   async function updateStatus(id: string, status: string) {
-    await fetch(`/api/incidents/${id}/status`, {
+    await fetch(withWorkspace(`/api/incidents/${id}/status`), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
@@ -222,7 +250,7 @@ export default function App() {
     setQuestion("");
     setAsking(true);
     try {
-      const res = await fetch("/api/assistant", {
+      const res = await fetch(withWorkspace("/api/assistant"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: prompt }),
@@ -263,6 +291,23 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {workspaces.length > 1 && (
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+                <span className="hidden sm:inline">Workspace</span>
+                <select
+                  aria-label="Workspace"
+                  value={workspace}
+                  onChange={(e) => switchWorkspace(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                >
+                  {workspaces.map((w) => (
+                    <option key={w.name} value={w.name}>
+                      {w.organization}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {summary?.audit_chain?.valid && (
               <span className="hidden items-center gap-1.5 rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800 sm:inline-flex">
                 <Lock className="h-3.5 w-3.5" />

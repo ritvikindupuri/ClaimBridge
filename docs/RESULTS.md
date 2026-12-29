@@ -1,6 +1,6 @@
 # ClaimBridge Results Report
 
-This report documents how ClaimBridge was tested, what was validated against real public Kubernetes manifests versus local stubs and synthetic log fixtures, and what each result means in practice. Measurements were captured on December 28, 2026 on a Linux x86_64 host running Python 3.13.5. All screenshots below are exact, unedited captures of the ClaimBridge dashboard loaded with the Meridian Cloud workspace behind these numbers.
+This report documents how ClaimBridge was tested, what was validated against real public Kubernetes manifests versus local stubs and synthetic log fixtures, and what each result means in practice. Measurements were captured on December 28, 2026 on a Linux x86_64 host running Python 3.13.5. Screenshots in the Meridian Cloud sections are exact, unedited captures of the ClaimBridge dashboard loaded with that workspace. A later live validation against a real Okta Integrator org is documented in [Live Okta Integrator Validation](#live-okta-integrator-validation), with its own unedited dashboard captures.
 
 ## Executive Summary
 
@@ -18,9 +18,10 @@ This report documents how ClaimBridge was tested, what was validated against rea
 4. [Cross-Layer Log Correlation](#cross-layer-log-correlation)
 5. [Sigma Validation & SIEM Compilation](#sigma-validation--siem-compilation)
 6. [Real-World Public Kubernetes RBAC Benchmark](#real-world-public-kubernetes-rbac-benchmark)
-7. [Scope, Honesty & Limitations](#scope-honesty--limitations)
-8. [Appendix A: Automated Test Suite](#appendix-a-automated-test-suite)
-9. [Appendix B: CLI Verification Output](#appendix-b-cli-verification-output)
+7. [Live Okta Integrator Validation](#live-okta-integrator-validation)
+8. [Scope, Honesty & Limitations](#scope-honesty--limitations)
+9. [Appendix A: Automated Test Suite](#appendix-a-automated-test-suite)
+10. [Appendix B: CLI Verification Output](#appendix-b-cli-verification-output)
 
 ---
 
@@ -139,10 +140,186 @@ What this proves: ClaimBridge's manifest loader reliably handles multi-megabyte,
 
 ---
 
+## Live Okta Integrator Validation
+
+On December 29, 2026, ClaimBridge was run against a real, free **Okta Integrator** organization, `integrator-4615973.okta.com`, using a read-only pull with an SSWS API token. The Kubernetes side came from a local kind cluster named `claimbridge-live` with API-server audit logging enabled. The cluster was not exposed to the internet. The raw pull, the exported RBAC, and the audit records used for this run are stored in [`examples/live-okta-integrator/`](../examples/live-okta-integrator/). The organization administrator's email address is replaced with `admin@example` in every published file and screenshot.
+
+### What Was Set Up in Okta
+
+The lab identities are fictional people created through the Okta Management API and activated with `sendEmail=false`, so no activation email was sent. The free Integrator org only allows user email domains that match the org creator's domain, so the lab users use `@mail.grokbot.com` addresses instead of a reserved example domain.
+
+| Okta object | Live state after seeding |
+|---|---|
+| Users | **9**: the org administrator plus 8 fictional lab users (Maya Chen, Alex Rivera, Priya Shah, Jordan Lee, Sam Okafor, Riley Nguyen, Devon Brooks, Casey Morgan) |
+| Groups | **6**: `Everyone` and `Okta Administrators` (built-in), plus `k8s-cluster-admins`, `k8s-developers`, `k8s-readonly`, and `platform-oncall` |
+| OIDC application | **Kubernetes OIDC (claimbridge-live)**, an OpenID Connect web app with all four `k8s-*`/`platform-oncall` groups assigned |
+| Groups claim | `groups` claim added to the `default` authorization server for both the ID token and the access token, filter `REGEX` `.*` |
+| Simulated privilege escalation | Casey Morgan added to `k8s-cluster-admins` and granted the Okta **Read-only Administrator** role (`user.account.privilege.grant`) |
+| Offboarding gap | Devon Brooks **suspended** while still in `k8s-developers` and still holding a direct Kubernetes RoleBinding |
+| Membership churn | Sam Okafor added to and then removed from `k8s-developers`; Casey Morgan removed from `k8s-readonly` |
+
+### What Was Set Up in Kubernetes
+
+The kind cluster ran Kubernetes v1.32 with an audit policy that records `RequestResponse` for pods, `pods/exec`, secrets, and RBAC bindings. RBAC was bound to Okta group names with the `oidc:` prefix, and one direct user binding was left for the suspended user:
+
+| Binding | Subject | Role |
+|---|---|---|
+| ClusterRoleBinding `okta-k8s-cluster-admins` | Group `oidc:k8s-cluster-admins` | `cluster-admin` |
+| RoleBinding `okta-platform-oncall` (namespace `payments`) | Group `oidc:platform-oncall` | `platform-oncall` (pod exec, secret read) |
+| RoleBinding `okta-k8s-developers` (namespace `dev`) | Group `oidc:k8s-developers` | `edit` |
+| ClusterRoleBinding `okta-k8s-readonly` | Group `oidc:k8s-readonly` | `view` |
+| RoleBinding `devon-brooks-direct-payments` (namespace `payments`) | User `oidc:devon.brooks@mail.grokbot.com` | `edit` |
+
+Kubernetes activity was generated with real API requests that used admin impersonation (`kubectl --as=oidc:<user> --as-group=oidc:<group>`), standing in for OIDC-authenticated users. The API server recorded each request, with the impersonated identity in `impersonatedUser`. ClaimBridge now attributes such events to the impersonated identity and keeps only the final audit stage of long-running requests such as `exec`. Of 27 impersonated audit records, **23** remained after dropping duplicate `ResponseStarted` records. During the test, Casey Morgan (acting as a cluster admin) also created ClusterRoleBinding `casey-escalation-test`, which grants `view` to `oidc:k8s-readonly`. That binding is part of the exported RBAC.
+
+### Live Okta Pull
+
+The command `claimbridge okta pull --since 2026-12-29T16:20:00Z` reads the org through the Okta API and stores a normalized workspace named **Live: integrator-4615973**.
+
+| Pulled item | Count | Notes |
+|---|---:|---|
+| Okta API calls | **43** | Users (including explicit `SUSPENDED`/`DEPROVISIONED` listings), groups, group members, factors, admin roles, apps, app group assignments, authorization server claims and policies, and the System Log |
+| Users | **9** | 8 `ACTIVE`, 1 `SUSPENDED` (Devon Brooks) |
+| Groups | **6** | 4 lab groups plus 2 built-in groups |
+| Group rules | **0** | None configured in the org |
+| Applications | **8** | 7 Okta built-in apps plus the Kubernetes OIDC app |
+| OIDC configurations derived | **1** | Kubernetes OIDC (claimbridge-live), `groups` claim, `REGEX` `.*` |
+| System Log events | **83** | Published between 16:24:06 and 16:25:12 UTC (11:24–11:25 AM ET) |
+| Pull warnings | **0** | No endpoint returned an error |
+
+System Log events ingested, by `eventType`:
+
+| eventType | Events |
+|---|---:|
+| `group.user_membership.add` | 12 |
+| `application.user_membership.add` | 9 |
+| `user.account.update_password` | 8 |
+| `user.lifecycle.activate` | 8 |
+| `user.lifecycle.create` | 8 |
+| `user.mfa.factor.activate` | 8 |
+| `group.application_assignment.add` | 4 |
+| `group.lifecycle.create` | 4 |
+| `application.lifecycle.update` | 3 |
+| `directory.mapping.update` | 2 |
+| `group.user_membership.remove` | 2 |
+| `oauth2.claim.created` | 2 |
+| `policy.mapping.create` | 2 |
+| `app.oauth2.client.lifecycle.activate` | 1 |
+| `app.oauth2.client.lifecycle.create` | 1 |
+| `app.oauth2.credentials.lifecycle.create` | 1 |
+| `application.lifecycle.create` | 1 |
+| `application.provision.user.push_profile` | 1 |
+| `application.provision.user.verify_exists` | 1 |
+| `directory.app_user_profile.bootstrap` | 1 |
+| `user.account.privilege.grant` | 1 |
+| `user.account.subscriptions.update` | 1 |
+| `user.lifecycle.suspend` | 1 |
+| `user.session.clear` | 1 |
+| **Total** | **83** |
+
+The security-relevant events are all present: 12 group additions, 2 group removals, the Read-only Administrator grant, the suspension, the app creation, 4 group-to-app assignments, and 2 groups-claim creations. Every `user.mfa.factor.activate` event has the reason "User set up EMAIL_FACTOR factor". Okta records this automatically when a user is created, and it does not mean the user enrolled a multifactor authenticator.
+
+### Live Access Paths and Posture Findings
+
+After the Kubernetes RBAC and audit records were ingested, `claimbridge audit --window 30` mapped Okta users through their groups and the OIDC `groups` claim to Kubernetes roles.
+
+| Metric | Live value | What it means |
+|---|---:|---|
+| Mapped access paths | **13** | 9 critical and 4 low-risk paths on `claimbridge-live` |
+| Privileged users | **7** | Users who can reach cluster-admin, exec, or secret access |
+| Privileged users without phishing-resistant MFA | **7 of 7** | The factors API returned no enrolled factors for any of the 8 lab users |
+| Posture findings | **10** | 5 critical, 5 high |
+| Kubernetes audit events ingested | **23** | Impersonated requests from 8 distinct `oidc:` users |
+| Correlated incidents | **13** | 6 critical, 7 high, within the 30-minute window |
+
+<p align="center">
+  <img src="assets/results/live-overview.png" alt="ClaimBridge live Okta overview" width="100%" />
+</p>
+<p align="center"><b>Figure 5: Live Okta Integrator Workspace Overview — 13 Access Paths, 7 Privileged MFA Gaps, 13 Correlated Incidents, and the Broad groups Claim</b></p>
+
+Figure 5 shows the dashboard with the **Live: integrator-4615973** workspace selected. The MFA chart shows 1 of 9 users with phishing-resistant MFA. That user is the org administrator, whose enrolled factors are Okta Verify (`signed_nonce`) and TOTP. The other 8 users show no enrolled factors. The OIDC table shows the live `groups` claim with `REGEX: .*`, which ClaimBridge marks as a broad claim leak. The 60-minute ID token lifetime is the default ClaimBridge uses when the authorization server policy list is empty, which it was for this org, so it is not a measured policy value.
+
+The 13 access paths break down as follows:
+
+| Okta user | Okta status | Okta group / binding | Kubernetes role | Risk |
+|---|---|---|---|---|
+| Alex Rivera | ACTIVE | `k8s-cluster-admins` | `cluster-admin` | Critical (100) |
+| Casey Morgan | ACTIVE | `k8s-cluster-admins` | `cluster-admin` | Critical (100) |
+| Maya Chen | ACTIVE | `k8s-cluster-admins` | `cluster-admin` | Critical (100) |
+| Devon Brooks | SUSPENDED | `k8s-developers` | `edit` | Critical (100) |
+| Devon Brooks | SUSPENDED | Direct user binding `devon-brooks-direct-payments` | `edit` | Critical (100) |
+| Jordan Lee | ACTIVE | `k8s-developers` | `edit` | Critical (100) |
+| Priya Shah | ACTIVE | `k8s-developers` | `edit` | Critical (100) |
+| Alex Rivera | ACTIVE | `platform-oncall` | `platform-oncall` | Critical (97) |
+| Riley Nguyen | ACTIVE | `platform-oncall` | `platform-oncall` | Critical (97) |
+| Riley Nguyen | ACTIVE | `k8s-readonly` (2 bindings) | `view` | Low (25), 2 paths |
+| Sam Okafor | ACTIVE | `k8s-readonly` (2 bindings) | `view` | Low (25), 2 paths |
+
+The `edit` role is rated critical because the built-in Kubernetes `edit` ClusterRole can write secrets and create pods, and ClaimBridge treats those as privileged capabilities. The duplicate read-only paths come from `casey-escalation-test`, the extra `view` binding created during the escalation test.
+
+<p align="center">
+  <img src="assets/results/live-access-paths.png" alt="ClaimBridge live access paths and findings" width="100%" />
+</p>
+<p align="center"><b>Figure 6: Live Access-Path Graph and Posture Findings — Suspended User Devon Brooks Still Bound to the Cluster</b></p>
+
+Figure 6 lists each Okta identity, its MFA posture, the Okta group or direct binding, and the Kubernetes role it reaches. Devon Brooks is marked **SUSPENDED** on two critical paths: one through `k8s-developers` and one through the direct user binding. The findings panel lists all 10 posture findings:
+
+| Finding | Severity | Count |
+|---|---|---:|
+| Privileged cluster user lacks phishing-resistant MFA (Alex Rivera, Casey Morgan, Maya Chen) | Critical | 3 |
+| Direct Kubernetes binding left behind for suspended user Devon Brooks | Critical | 1 |
+| Suspended Okta user still mapped to `claimbridge-live` (Devon Brooks via `k8s-developers`) | Critical | 1 |
+| Overly broad OIDC group-claim filter on Kubernetes OIDC (claimbridge-live) | High | 1 |
+| Privileged cluster user lacks phishing-resistant MFA (Devon Brooks, Jordan Lee, Priya Shah, Riley Nguyen) | High | 4 |
+
+### Live Cross-Layer Correlation
+
+ClaimBridge joined the 83 live Okta System Log events with the 23 Kubernetes audit events using a 30-minute window. It produced **13 incidents**: 6 critical and 7 high.
+
+| Correlation rule | Incidents | Users |
+|---|---:|---|
+| CB-CORR-002: Okta group or privilege grant followed by sensitive Kubernetes action | 6 | Maya Chen, Alex Rivera, Jordan Lee, Devon Brooks, Riley Nguyen, Casey Morgan |
+| CB-CORR-003: New Okta MFA factor activation followed by cluster secret/exec access | 6 | Maya Chen, Alex Rivera, Jordan Lee, Riley Nguyen, Devon Brooks, Casey Morgan |
+| CB-CORR-005: Suspended Okta user retained Kubernetes activity | 1 | Devon Brooks (2 Kubernetes requests after the 16:25:12 UTC suspension) |
+| CB-CORR-001: MFA push fatigue followed by Kubernetes access | 0 | No push or deny events occurred |
+| CB-CORR-004: OIDC claim or policy change followed by privileged activity | 0 | The claim events were `oauth2.claim.created`, which this rule does not match |
+
+<p align="center">
+  <img src="assets/results/live-incidents.png" alt="ClaimBridge live correlated incidents" width="100%" />
+</p>
+<p align="center"><b>Figure 7: Live Correlated Incidents — Okta Group Grants, Factor Activations, and the Suspended User's Later Kubernetes Requests</b></p>
+
+Figure 7 shows the incident list and the timeline of the selected incident, which ties an Okta group membership change to later Kubernetes requests by the same person. Two caveats apply to these correlations. First, the CB-CORR-002 incident for Casey Morgan is anchored on Casey's earlier addition to `k8s-readonly` at 16:24:48 UTC, because the rule reports the first matching grant for that user. The later escalation into `k8s-cluster-admins` at 16:25:04 UTC and the admin-role grant at 16:25:05 UTC are in the same window but are not the grant named in the incident. Second, all six CB-CORR-003 incidents come from the automatic `EMAIL_FACTOR` activation that Okta logs when a user is created. They are real System Log events, but they are not evidence that anyone enrolled a new authenticator. In a production tenant, this rule should be read together with the factor type.
+
+### Sigma Rules on the Live Events
+
+The 8 Sigma rules were evaluated against the events loaded in the live workspace. This is separate from the built-in fixture validation, which still passes 8/8.
+
+| Rule | Layer | Live matches | Matched subjects |
+|---|---|---:|---|
+| CB-SIG-001 Okta MFA Push Fatigue Denial Burst | Okta | 0 | None |
+| CB-SIG-002 Okta Privileged Kubernetes Group Membership Grant | Okta | 10 | `k8s-cluster-admins`, `k8s-developers`, `k8s-readonly` |
+| CB-SIG-003 Okta New MFA Factor Activated | Okta | 8 | All 8 lab users (automatic `EMAIL_FACTOR` setup) |
+| CB-SIG-004 Okta OIDC Authorization Server Claim Modified | Okta | 0 | Claim creation is logged as `oauth2.claim.created`, not `oauth2.as.claim.update` |
+| CB-SIG-005 Kubernetes Pod Exec by OIDC User | Kubernetes | 0 | The 5 live `pods/exec` requests were recorded with verb `get`, while the rule requires `create` |
+| CB-SIG-006 Kubernetes Secrets Bulk List by OIDC Identity | Kubernetes | 4 | Casey Morgan, Devon Brooks, Maya Chen, Riley Nguyen |
+| CB-SIG-007 Kubernetes ClusterRoleBinding Created or Patched by OIDC User | Kubernetes | 1 | Casey Morgan (`casey-escalation-test`) |
+| CB-SIG-008 Cross-Layer Post-Grant Privileged Pod Creation | Kubernetes | 1 | Casey Morgan (`casey-debug-privileged`, privileged and `hostPID`) |
+
+Five rules matched live events: CB-SIG-002, CB-SIG-003, CB-SIG-006, CB-SIG-007, and CB-SIG-008. CB-SIG-005 is the notable miss. The exec sessions were real and were recorded by the API server, but `kubectl exec` over the WebSocket protocol is audited as verb `get`, so a rule written for verb `create` does not fire. CB-SIG-004 likewise missed because Okta logs the creation of a new claim as `oauth2.claim.created`.
+
+### Real vs. Synthetic in This Validation
+
+- **Real:** The Okta org, its users, groups, memberships, OIDC app, groups claims, admin-role grant, suspension, and all 83 System Log events were produced by the live Okta Integrator API. The Kubernetes RBAC objects and all audit records were produced by a real kind API server, including the privileged pod, the secret reads, the exec sessions, and the ClusterRoleBinding created by the impersonated cluster admin.
+- **Simulated:** The 8 lab users are fictional and never signed in, so there is no real Okta-to-Kubernetes OIDC login. Kubernetes saw them through admin impersonation, and the kind API server was not configured to trust Okta as an OIDC issuer. The exported kube-apiserver manifest includes the six `--oidc-*` flags that declare the intended mapping (issuer `https://integrator-4615973.okta.com/oauth2/default`, username and groups prefix `oidc:`). Those flags were added to the exported copy and were not running on the cluster.
+- **MFA posture:** The factors API returned no enrolled factors for the lab users, and Okta Verify or WebAuthn cannot be enrolled for them through the API. The "no MFA" posture is therefore what Okta reports, not a measured choice by real users.
+
+---
+
 ## Scope, Honesty & Limitations
 
 - **What was tested on real external data:** Upstream Kubernetes YAML manifests from Argo CD, cert-manager, and ingress-nginx were downloaded and parsed unmodified; `pySigma` ran live to compile all 8 rules into KQL and SPL; the MCP server was verified live over stdio using the official MCP client SDK.
-- **What was tested with local stubs or synthetic data:** The live Okta REST API client (including `SSWS` authorization headers and `Link` pagination) was verified against a local HTTP stub server rather than a paid production Okta tenant. The Meridian Cloud workspace and Sigma validation events are realistic synthetic fixtures modeled on official Okta System Log and `audit.k8s.io/v1` schemas; 100% pass rates on synthetic validation events confirm rule logic correctness, not real-world SOC precision or recall.
+- **What was tested with local stubs or synthetic data:** The live Okta REST API client (including `SSWS` authorization headers and `Link` pagination) was verified against a local HTTP stub server. The live Integrator run documented above later exercised the same client against a real Okta org, with fictional lab users and impersonated Kubernetes identities as described there. The Meridian Cloud workspace and Sigma validation events are realistic synthetic fixtures modeled on official Okta System Log and `audit.k8s.io/v1` schemas; 100% pass rates on synthetic validation events confirm rule logic correctness, not real-world SOC precision or recall.
 
 ---
 
