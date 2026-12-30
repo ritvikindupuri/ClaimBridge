@@ -68,7 +68,7 @@ The project builds on Andrew Jones's [Okta for Beginners: Build a Real IAM Proje
   Provides a workspace-aware analyst assistant defaulting to Google Gemini (`gemini-3.5-flash-lite`) with a deterministic offline fallback, plus a local stdio Model Context Protocol (MCP) server with `--read-only` mode and automatic credential redaction for Claude Desktop, Cursor, and VS Code.
 
 * **Local Web Dashboard:**
-  Serves an interactive local dashboard displaying MFA posture distribution, privileged capability exposure, cluster risk breakdown, filterable access paths with remediation YAML, correlated Okta/Kubernetes incident timelines, and validated SIEM queries.
+  Serves an interactive local dashboard with live Okta and Kubernetes sync status, an interactive D3 access-path graph from identity to container capability, a two-lane Okta/Kubernetes incident timeline, MFA and capability charts, and validated SIEM queries with Sigma, KQL, and SPL views.
 
 ---
 
@@ -348,7 +348,7 @@ claimbridge ui --workspaces ./workspaces --default-workspace production \
   --kube-context prod-us-east-1=prod-us-east-1-context
 ```
 
-After an administrator applies a fix in Okta or Kubernetes, click **Verify fix** on the finding or incident. ClaimBridge performs a fresh read-only pull from Okta and runs `kubectl get` to read the cluster's current RBAC. If the risky condition is gone, the item is marked **resolved** and the time and sources checked are recorded in `audit.jsonl`. If the condition remains, or if either source cannot be read completely, the item stays unresolved and the dashboard explains why. For historical incidents, verification confirms that the affected user no longer has the underlying access; it does not change the original log events. Verification needs the Okta token from `OKTA_API_TOKEN` or from a private file passed with `--okta-token-file`. Stop the dashboard before importing more data with the CLI.
+While the dashboard is running against a live workspace, ClaimBridge keeps Okta System Logs and Kubernetes RBAC in sync in the background and re-runs the analysis only when something changes. The header shows **Live**, **Delayed**, or **Not synced** for each source. Findings and incidents whose risky conditions disappear are auto-resolved with evidence written to `audit.jsonl`. You can also click **Verify fix** for an on-demand check: ClaimBridge performs a fresh read-only pull from Okta and runs `kubectl get` against the mapped cluster context. If the condition is gone, the item is marked **resolved**; if it remains or a source cannot be read, it stays open and the dashboard explains why. For historical incidents, verification confirms that the affected user no longer has the underlying access; it does not change the original log events. Live sync and Verify fix need the Okta token from `OKTA_API_TOKEN` or from a private file passed with `--okta-token-file`. Pass `--poll-interval 0` to disable background sync. Stop the dashboard before importing more data with the CLI.
 
 ### 7. Ask the Built-In Assistant or Run the MCP Server
 

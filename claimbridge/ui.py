@@ -13,8 +13,9 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from .assistant import ask_assistant
 from .models import to_dict
-from .workspace import Workspace
+from .poller import BackgroundPoller
 from .verification import VerificationSources, verify_fix
+from .workspace import Workspace
 
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -41,10 +42,24 @@ def create_server(
     workspaces: dict[str, Workspace] | None = None,
     default_workspace: str = "",
     verification_sources: VerificationSources | None = None,
+    poll_interval: int = 0,
+    okta_full_interval: int = 180,
+    k8s_audit_log: str = "",
+    poller: BackgroundPoller | None = None,
 ) -> ThreadingHTTPServer:
     sources = verification_sources or VerificationSources()
     registry: dict[str, Workspace] = dict(workspaces or {})
     lock = threading.RLock()
+
+    poller_workspaces = dict(registry) if registry else {"_default": workspace}
+    active_poller = poller or BackgroundPoller(
+        workspaces=poller_workspaces,
+        sources=sources,
+        lock=lock,
+        poll_interval=poll_interval,
+        okta_full_interval=okta_full_interval,
+        k8s_audit_log=k8s_audit_log,
+    )
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
@@ -82,19 +97,19 @@ def create_server(
             self.end_headers()
             self.wfile.write(body)
 
-        def _workspace(self, qs: dict[str, list[str]]) -> Workspace:
+        def _workspace_entry(self, qs: dict[str, list[str]]) -> tuple[str, Workspace]:
             name = (qs.get("workspace") or [""])[0]
             if name and name in registry:
-                return registry[name]
+                return name, registry[name]
             if not name and default_workspace and default_workspace in registry:
-                return registry[default_workspace]
-            return workspace
+                return default_workspace, registry[default_workspace]
+            return "_default", workspace
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
             qs = parse_qs(parsed.query)
-            workspace_ = self._workspace(qs)
+            ws_name, workspace_ = self._workspace_entry(qs)
 
             if path == "/api/workspaces":
                 items = [
@@ -112,12 +127,16 @@ def create_server(
             if path == "/api/health":
                 self._send_json({"ok": True, "organization": workspace_.organization})
                 return
+            if path == "/api/sync/status":
+                self._send_json(active_poller.status_for(ws_name, workspace_))
+                return
             if path == "/api/overview":
                 self._send_json(
                     {
                         "summary": workspace_.summary(),
                         "clusters": to_dict(workspace_.clusters),
                         "oidc_configs": to_dict(workspace_.oidc_configs),
+                        "sync": active_poller.status_for(ws_name, workspace_),
                     }
                 )
                 return
@@ -150,7 +169,7 @@ def create_server(
             parsed = urlparse(self.path)
             path = parsed.path
             body = self._read_json()
-            workspace_ = self._workspace(parse_qs(parsed.query))
+            _ws_name, workspace_ = self._workspace_entry(parse_qs(parsed.query))
 
             if path == "/api/audit/run":
                 window = int(body.get("window_minutes") or workspace_.window_minutes)
@@ -202,7 +221,11 @@ def create_server(
 
     Handler.do_GET = locked(Handler.do_GET)  # type: ignore[method-assign]
     Handler.do_POST = locked(Handler.do_POST)  # type: ignore[method-assign]
-    return ThreadingHTTPServer((host, port), Handler)
+    server = ThreadingHTTPServer((host, port), Handler)
+    server.poller = active_poller  # type: ignore[attr-defined]
+    if poll_interval > 0:
+        active_poller.start()
+    return server
 
 
 def serve_ui(
@@ -212,6 +235,9 @@ def serve_ui(
     workspaces_dir: str | Path | None = None,
     default_workspace: str = "",
     verification_sources: VerificationSources | None = None,
+    poll_interval: int = 20,
+    okta_full_interval: int = 180,
+    k8s_audit_log: str = "",
 ) -> None:
     registry = discover_workspaces(workspaces_dir)
     server = create_server(
@@ -221,6 +247,9 @@ def serve_ui(
         workspaces=registry,
         default_workspace=default_workspace,
         verification_sources=verification_sources,
+        poll_interval=poll_interval,
+        okta_full_interval=okta_full_interval,
+        k8s_audit_log=k8s_audit_log,
     )
     if registry:
         print("Dashboard workspaces: " + ", ".join(f"{n} ({w.organization})" for n, w in registry.items()))
@@ -230,4 +259,7 @@ def serve_ui(
     except KeyboardInterrupt:
         pass
     finally:
+        poller = getattr(server, "poller", None)
+        if poller is not None:
+            poller.stop()
         server.server_close()

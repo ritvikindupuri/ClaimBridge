@@ -79,6 +79,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ui.add_argument("--kube-context", action="append", default=[], metavar="CLUSTER=CONTEXT", help="Map a ClaimBridge cluster name to a kubeconfig context; repeat for multiple clusters")
     p_ui.add_argument("--okta-token-file", default="", help="Private file containing the Okta API token for read-only Verify fix checks")
     p_ui.add_argument("--default-workspace", default="", help="Named workspace shown first when --workspaces is used")
+    p_ui.add_argument("--poll-interval", type=int, default=20, help="Seconds between live Okta log and Kubernetes RBAC syncs (0 disables background sync)")
+    p_ui.add_argument("--okta-full-interval", type=int, default=180, help="Seconds between full Okta directory, group, and OIDC claim refreshes")
+    p_ui.add_argument("--k8s-audit-log", default="", help="Optional Kubernetes audit log JSONL path to poll read-only for new events")
 
     p_mcp = sub.add_parser("mcp", help="Run the local stdio MCP server for AI assistants")
     p_mcp.add_argument("--read-only", action="store_true", help="Disable state-changing MCP tools")
@@ -202,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
                 parser.error("--kube-context must be CLUSTER=CONTEXT")
             contexts[cluster] = context
         sources = VerificationSources(kubeconfig=args.kubeconfig, kube_contexts=contexts, okta_token_file=args.okta_token_file)
-        serve_ui(ws, host=args.host, port=args.port, workspaces_dir=args.workspaces or None, default_workspace=args.default_workspace, verification_sources=sources)
+        serve_ui(ws, host=args.host, port=args.port, workspaces_dir=args.workspaces or None, default_workspace=args.default_workspace, verification_sources=sources, poll_interval=args.poll_interval, okta_full_interval=args.okta_full_interval, k8s_audit_log=args.k8s_audit_log)
         return 0
 
     if args.command == "mcp":

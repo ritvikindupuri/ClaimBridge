@@ -1,1020 +1,884 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
-  AlertTriangle,
+  Check,
   CheckCircle2,
-  GitBranch,
-  Lock,
-  MessageSquare,
-  ShieldAlert,
+  Copy,
+  Link2,
+  Search,
+  Send,
   ShieldCheck,
+  SlidersHorizontal,
 } from "lucide-react";
 import { ClaimBridgeLogo } from "./components/Logo";
 import { CapabilityBarChart, MfaDonutChart, SeverityBreakdownChart } from "./components/Charts";
+import { SyncIndicator } from "./components/SyncIndicator";
+import { AttackPathGraph } from "./components/AttackPathGraph";
+import { IncidentTimeline } from "./components/IncidentTimeline";
+import { DetailDrawer } from "./components/DetailDrawer";
+import {
+  AccessPath,
+  AuditEntry,
+  DetectionRule,
+  Incident,
+  OidcConfig,
+  PostureFinding,
+  Summary,
+  SyncStatus,
+  WorkspaceOption,
+} from "./types";
 
-interface Summary {
-  organization: string;
-  updated_at: string;
-  window_minutes: number;
-  counts: {
-    users: number;
-    groups: number;
-    clusters: number;
-    okta_logs: number;
-    k8s_logs: number;
-    access_paths: number;
-    privileged_users: number;
-    privileged_users_without_fido2: number;
-    findings: number;
-    incidents: number;
-    unresolved_incidents?: number;
-    resolved_incidents?: number;
-    unresolved_findings?: number;
-    resolved_findings?: number;
-    detections_total: number;
-    detections_validated: number;
-  };
-  mfa_posture: Record<string, number>;
-  capabilities: Record<string, number>;
-  findings_by_severity: Record<string, number>;
-  incidents_by_severity: Record<string, number>;
-  unresolved_incidents_by_severity?: Record<string, number>;
-  unresolved_findings_by_severity?: Record<string, number>;
-  cluster_risk: Record<string, { paths: number; privileged_paths: number; findings: number; incidents: number; unresolved_incidents?: number; unresolved_findings?: number }>;
-  audit_chain: { valid: boolean; entries: number; head_hash?: string };
-}
+type TabKey = "overview" | "paths" | "incidents" | "detections" | "assistant";
 
-interface OidcConfig {
-  app_name: string;
-  issuer_url: string;
-  groups_claim_name: string;
-  groups_claim_filter_type: string;
-  groups_claim_filter_value: string;
-  id_token_lifetime_minutes: number;
-  cluster_targets: string[];
-}
+const SEV_BADGE: Record<string, string> = {
+  critical: "bg-red-50 text-red-700 border-red-200",
+  high: "bg-orange-50 text-orange-700 border-orange-200",
+  medium: "bg-amber-50 text-amber-800 border-amber-200",
+  low: "bg-blue-50 text-blue-700 border-blue-200",
+};
 
-interface AccessPath {
-  id: string;
-  user_email: string;
-  user_name: string;
-  user_status: string;
-  mfa_posture: string;
-  okta_group: string;
-  oidc_claim_value: string;
-  cluster: string;
-  environment: string;
-  binding_kind: string;
-  binding_name: string;
-  namespace: string;
-  role_name: string;
-  capabilities: string[];
-  risk_level: string;
-  risk_score: number;
-  flags: string[];
-  remediation_yaml: string;
-  okta_recommendation: string;
-}
+const SEV_DOT: Record<string, string> = {
+  critical: "bg-red-600",
+  high: "bg-orange-500",
+  medium: "bg-amber-500",
+  low: "bg-blue-500",
+};
 
-interface Verification {
-  checked_at: string;
-  result: "fixed" | "still_present" | "error";
-  message: string;
-  checked: { source: string; detail: string }[];
-}
-
-interface PostureFinding {
-  status?: string;
-  verification?: Partial<Verification>;
-  id: string;
-  category: string;
-  severity: string;
-  title: string;
-  description: string;
-  cluster: string;
-  subject: string;
-  remediation: string;
-}
-
-interface TimelineEvent {
-  layer: string;
-  timestamp: string;
-  event_type: string;
-  actor: string;
-  target: string;
-  outcome: string;
-  ip: string;
-  summary: string;
-}
-
-interface Incident {
-  verification?: Partial<Verification>;
-  id: string;
-  rule_id: string;
-  title: string;
-  severity: string;
-  status: string;
-  actor_email: string;
-  target_email: string;
-  cluster: string;
-  first_seen: string;
-  last_seen: string;
-  mitre_techniques: string[];
-  summary: string;
-  timeline: TimelineEvent[];
-  recommended_actions: string[];
-}
-
-interface Detection {
-  id: string;
-  title: string;
-  layer: string;
-  severity: string;
-  mitre_techniques: string[];
-  description: string;
-  sigma_yaml: string;
-  sentinel_kql: string;
-  splunk_spl: string;
-  validated: boolean;
-  attack_passed: number;
-  attack_total: number;
-  benign_passed: number;
-  benign_total: number;
-  converter_used: string;
-}
-
-type Tab = "overview" | "paths" | "incidents" | "detections" | "assistant";
-
-function sevBadge(sev: string) {
-  const s = sev.toLowerCase();
-  if (s === "critical") return "bg-rose-50 text-rose-700 border-rose-200";
-  if (s === "high") return "bg-orange-50 text-orange-700 border-orange-200";
-  if (s === "medium") return "bg-amber-50 text-amber-700 border-amber-200";
-  return "bg-sky-50 text-sky-700 border-sky-200";
-}
-
-function mfaBadge(posture: string) {
-  if (posture === "phishing_resistant") return { text: "FIDO2 / WebAuthn", cls: "bg-teal-50 text-teal-700 border-teal-200" };
-  if (posture === "push_or_totp") return { text: "Push / TOTP", cls: "bg-blue-50 text-blue-700 border-blue-200" };
-  if (posture === "weak_sms_or_email") return { text: "SMS Only", cls: "bg-amber-50 text-amber-700 border-amber-200" };
-  return { text: "No MFA", cls: "bg-rose-50 text-rose-700 border-rose-200" };
-}
-
-function VerificationEvidence({ verification }: { verification?: Partial<Verification> }) {
-  if (!verification || !verification.checked_at) return null;
-  const fixed = verification.result === "fixed";
-  const error = verification.result === "error";
-  const color = fixed
-    ? "border-teal-200 bg-teal-50 text-teal-900"
-    : error
-      ? "border-rose-200 bg-rose-50 text-rose-800"
-      : "border-amber-200 bg-amber-50 text-amber-900";
+function SeverityPill({ level }: { level: string }) {
   return (
-    <div role="status" className={`mt-3 rounded-lg border p-3 text-xs ${color}`}>
-        <p className="font-semibold">{fixed ? "Fix verified" : error ? "Verification unavailable" : "Still open"}</p>
-        <p className="mt-1">{verification.message}</p>
-        <p className="mt-1 opacity-80">Checked {new Date(verification.checked_at).toLocaleString()}</p>
-        {(verification.checked || []).length > 0 && (
-          <ul className="mt-1 list-disc space-y-0.5 pl-4 opacity-80">
-            {(verification.checked || []).map((c, idx) => (
-              <li key={idx}>{c.source}: {c.detail}</li>
-            ))}
-          </ul>
-        )}
-      </div>
+    <span
+      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize ${
+        SEV_BADGE[level] || "bg-slate-100 text-slate-600 border-slate-200"
+      }`}
+    >
+      {level}
+    </span>
   );
 }
 
-export default function App() {
-  const [tab, setTab] = useState<Tab>("overview");
+function StatusPill({ status }: { status?: string }) {
+  const s = status || "open";
+  const cls =
+    s === "resolved"
+      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+      : s === "acknowledged"
+        ? "bg-blue-50 text-blue-700 border-blue-200"
+        : "bg-slate-100 text-slate-700 border-slate-200";
+  return (
+    <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize ${cls}`}>
+      {s === "resolved" ? "Verified fixed" : s}
+    </span>
+  );
+}
+
+export function App() {
+  const [tab, setTab] = useState<TabKey>("overview");
+  const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
+  const [activeWorkspace, setActiveWorkspace] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("workspace") || "";
+  });
+
   const [summary, setSummary] = useState<Summary | null>(null);
   const [oidcConfigs, setOidcConfigs] = useState<OidcConfig[]>([]);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [paths, setPaths] = useState<AccessPath[]>([]);
   const [findings, setFindings] = useState<PostureFinding[]>([]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
-  const [detections, setDetections] = useState<Detection[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [statusError, setStatusError] = useState("");
-  const [verifying, setVerifying] = useState("");
+  const [detections, setDetections] = useState<DetectionRule[]>([]);
+  const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
 
-  // Filters & selections
-  const [riskFilter, setRiskFilter] = useState("all");
-  const [mfaGapOnly, setMfaGapOnly] = useState(false);
-  const [selectedPath, setSelectedPath] = useState<AccessPath | null>(null);
-  const [selectedIncident, setSelectedIncident] = useState<Incident | null>(null);
-  const [selectedRule, setSelectedRule] = useState<Detection | null>(null);
-  const [ruleFormat, setRuleFormat] = useState<"sigma" | "kql" | "spl">("sigma");
+  // Highlights for newly changed items from live sync
+  const [highlightedIds, setHighlightedIds] = useState<Set<string>>(new Set());
+  const lastVersionRef = useRef<number>(-1);
+
+  // Access Paths filters & selection
+  const [clusterFilter, setClusterFilter] = useState<string>("all");
+  const [severityFilter, setSeverityFilter] = useState<string>("all");
+  const [userSearch, setUserSearch] = useState<string>("");
+  const [drawerPaths, setDrawerPaths] = useState<{ title: string; items: AccessPath[] } | null>(null);
+  const [drawerFinding, setDrawerFinding] = useState<PostureFinding | null>(null);
+  const [auditDrawerOpen, setAuditDrawerOpen] = useState<boolean>(false);
+
+  // Incidents selection
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string>("");
+
+  // Detections selection & format
+  const [selectedRuleId, setSelectedRuleId] = useState<string>("");
+  const [ruleFormat, setRuleFormat] = useState<"sigma" | "kql" | "spl">("kql");
+  const [copiedKey, setCopiedKey] = useState<string>("");
+
+  // Verify fix loading & feedback
+  const [verifyingId, setVerifyingId] = useState<string>("");
 
   // Assistant state
-  const [question, setQuestion] = useState("");
-  const [chat, setChat] = useState<{ role: "user" | "assistant"; text: string; meta?: string }[]>([]);
-  const [asking, setAsking] = useState(false);
-  const [workspaces, setWorkspaces] = useState<{ name: string; organization: string; live: boolean }[]>([]);
-  const [workspace, setWorkspace] = useState<string>(() => new URLSearchParams(window.location.search).get("workspace") || "");
+  const [question, setQuestion] = useState<string>("");
+  const [asking, setAsking] = useState<boolean>(false);
+  const [messages, setMessages] = useState<{ role: "user" | "assistant"; text: string; meta?: string }[]>([]);
 
-  function withWorkspace(url: string, name: string = workspace) {
-    if (!name) return url;
-    return `${url}${url.includes("?") ? "&" : "?"}workspace=${encodeURIComponent(name)}`;
-  }
+  const wsQuery = useCallback(
+    (wsName?: string) => {
+      const name = wsName !== undefined ? wsName : activeWorkspace;
+      return name ? `?workspace=${encodeURIComponent(name)}` : "";
+    },
+    [activeWorkspace]
+  );
 
-  async function refreshAll(name: string = workspace) {
-    const [ov, pa, fi, inc, det] = await Promise.all([
-      fetch(withWorkspace("/api/overview", name)).then((r) => r.json()),
-      fetch(withWorkspace("/api/paths", name)).then((r) => r.json()),
-      fetch(withWorkspace("/api/findings", name)).then((r) => r.json()),
-      fetch(withWorkspace("/api/incidents", name)).then((r) => r.json()),
-      fetch(withWorkspace("/api/detections", name)).then((r) => r.json()),
-    ]);
-    setSummary(ov.summary);
-    setOidcConfigs(ov.oidc_configs || []);
-    setPaths(pa.access_paths || []);
-    setFindings(fi.findings || []);
-    setIncidents(inc.incidents || []);
-    setDetections(det.detections || []);
-    setSelectedIncident((current: Incident | null) => {
-      const list: Incident[] = inc.incidents || [];
-      if (current) {
-        const updated = list.find((i) => i.id === current.id);
-        if (updated) return updated;
+  const loadWorkspaceData = useCallback(
+    async (wsName?: string) => {
+      const q = wsQuery(wsName);
+      const [ovRes, pRes, fRes, iRes, dRes, aRes] = await Promise.all([
+        fetch(`/api/overview${q}`).then((r) => r.json()),
+        fetch(`/api/paths${q}`).then((r) => r.json()),
+        fetch(`/api/findings${q}`).then((r) => r.json()),
+        fetch(`/api/incidents${q}`).then((r) => r.json()),
+        fetch(`/api/detections${q}`).then((r) => r.json()),
+        fetch(`/api/audit${q}`).then((r) => r.json()),
+      ]);
+      setSummary(ovRes.summary || null);
+      setOidcConfigs(ovRes.oidc_configs || []);
+      if (ovRes.sync) {
+        setSyncStatus(ovRes.sync);
+        lastVersionRef.current = ovRes.sync.version ?? 0;
       }
-      return list.length > 0 ? list[0] : null;
-    });
-    if (!selectedRule && (det.detections || []).length > 0) {
-      setSelectedRule(det.detections[0]);
-    }
-  }
+      setPaths(pRes.access_paths || []);
+      setFindings(fRes.findings || []);
+      const incs: Incident[] = iRes.incidents || [];
+      setIncidents(incs);
+      setSelectedIncidentId((prev) => (prev && incs.some((i) => i.id === prev) ? prev : incs[0]?.id || ""));
+      const rules: DetectionRule[] = dRes.detections || [];
+      setDetections(rules);
+      setSelectedRuleId((prev) => (prev && rules.some((r) => r.id === prev) ? prev : rules[0]?.id || ""));
+      setAuditEntries(aRes.entries || []);
+    },
+    [wsQuery]
+  );
 
+  // Initial load: workspaces list + active workspace data
   useEffect(() => {
     fetch("/api/workspaces")
       .then((r) => r.json())
       .then((data) => {
-        const list = data.workspaces || [];
+        const list: WorkspaceOption[] = data.workspaces || [];
         setWorkspaces(list);
-        const fromUrl = new URLSearchParams(window.location.search).get("workspace") || "";
-        const initial = fromUrl && list.some((w: { name: string }) => w.name === fromUrl) ? fromUrl : data.default || "";
-        setWorkspace(initial);
-        refreshAll(initial);
+        const chosen = activeWorkspace || data.default || list[0]?.name || "";
+        if (chosen && chosen !== activeWorkspace) {
+          setActiveWorkspace(chosen);
+        }
+        loadWorkspaceData(chosen);
       })
-      .catch(() => refreshAll(""));
+      .catch(() => {
+        loadWorkspaceData();
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function switchWorkspace(name: string) {
-    setWorkspace(name);
-    setStatusError("");
-    setSelectedPath(null);
-    setSelectedIncident(null);
-    setChat([]);
+  // Near-real-time auto-refresh: poll lightweight /api/sync/status every 5s
+  useEffect(() => {
+    const id = window.setInterval(async () => {
+      try {
+        const st: SyncStatus = await fetch(`/api/sync/status${wsQuery()}`).then((r) => r.json());
+        setSyncStatus(st);
+        if (lastVersionRef.current >= 0 && st.version > lastVersionRef.current) {
+          lastVersionRef.current = st.version;
+          await loadWorkspaceData();
+          const changed = new Set((st.recent_changes || []).map((c) => c.id));
+          if (changed.size > 0) {
+            setHighlightedIds(changed);
+            window.setTimeout(() => setHighlightedIds(new Set()), 6000);
+          }
+        }
+      } catch {
+        // Ignore transient fetch errors
+      }
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [wsQuery, loadWorkspaceData]);
+
+  const switchWorkspace = (name: string) => {
+    setActiveWorkspace(name);
+    lastVersionRef.current = -1;
+    setClusterFilter("all");
+    setSeverityFilter("all");
+    setUserSearch("");
+    setDrawerPaths(null);
+    setDrawerFinding(null);
     const url = new URL(window.location.href);
-    url.searchParams.set("workspace", name);
-    window.history.replaceState(null, "", url.toString());
-    refreshAll(name);
-  }
+    if (name) url.searchParams.set("workspace", name);
+    else url.searchParams.delete("workspace");
+    window.history.replaceState({}, "", url.toString());
+    loadWorkspaceData(name);
+  };
 
-  async function runAction(endpoint: string) {
-    setBusy(true);
+  const handleVerifyFix = async (kind: "finding" | "incident", id: string) => {
+    setVerifyingId(id);
     try {
-      await fetch(withWorkspace(endpoint), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-      await refreshAll();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function updateStatus(id: string, status: string) {
-    const key = `incident:${id}`;
-    setStatusError("");
-    setVerifying(key);
-    try {
-      const verify = status === "resolved";
-      const endpoint = verify
-        ? `/api/incidents/${encodeURIComponent(id)}/verify`
-        : `/api/incidents/${encodeURIComponent(id)}/status`;
-      const res = await fetch(withWorkspace(endpoint), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(verify ? {} : { status }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || "The incident could not be updated.");
+      const endpoint = kind === "finding" ? `/api/findings/${encodeURIComponent(id)}/verify` : `/api/incidents/${encodeURIComponent(id)}/verify`;
+      await fetch(`${endpoint}${wsQuery()}`, { method: "POST" });
+      await loadWorkspaceData();
+      // Refresh open finding drawer if inspecting this item
+      if (kind === "finding" && drawerFinding?.id === id) {
+        const updatedList: PostureFinding[] = (await fetch(`/api/findings${wsQuery()}`).then((r) => r.json())).findings || [];
+        const match = updatedList.find((f) => f.id === id);
+        if (match) setDrawerFinding(match);
       }
-      await refreshAll();
-    } catch (err) {
-      setStatusError(err instanceof Error ? err.message : "The incident could not be updated.");
     } finally {
-      setVerifying("");
+      setVerifyingId("");
     }
-  }
+  };
 
-  async function verifyFinding(id: string) {
-    setStatusError("");
-    setVerifying(`finding:${id}`);
-    try {
-      const res = await fetch(withWorkspace(`/api/findings/${encodeURIComponent(id)}/verify`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || "The finding could not be verified.");
-      }
-      await refreshAll();
-    } catch (err) {
-      setStatusError(err instanceof Error ? err.message : "The finding could not be verified.");
-    } finally {
-      setVerifying("");
-    }
-  }
+  const handleCopy = (key: string, text: string) => {
+    navigator.clipboard?.writeText(text);
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey(""), 1600);
+  };
 
-  async function submitQuestion(qText?: string) {
-    const prompt = (qText ?? question).trim();
-    if (!prompt) return;
-    setChat((prev) => [...prev, { role: "user", text: prompt }]);
+  const handleAsk = async (promptText?: string) => {
+    const q = (promptText ?? question).trim();
+    if (!q || asking) return;
     setQuestion("");
+    setMessages((m) => [...m, { role: "user", text: q }]);
     setAsking(true);
     try {
-      const res = await fetch(withWorkspace("/api/assistant"), {
+      const res = await fetch(`/api/assistant${wsQuery()}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: prompt }),
+        body: JSON.stringify({ question: q, use_llm: true }),
       }).then((r) => r.json());
-      setChat((prev) => [
-        ...prev,
-        { role: "assistant", text: res.answer || "No answer returned.", meta: `${res.provider} (${res.model})` },
+      setMessages((m) => [
+        ...m,
+        {
+          role: "assistant",
+          text: res.answer || res.error || "No response.",
+          meta: res.provider ? `${res.provider} · ${res.model}` : undefined,
+        },
       ]);
     } finally {
       setAsking(false);
     }
-  }
+  };
 
-  const filteredPaths = paths.filter((p) => {
-    if (riskFilter !== "all" && p.risk_level !== riskFilter) return false;
-    if (mfaGapOnly && !p.flags.includes("no_phishing_resistant_mfa")) return false;
-    return true;
-  });
+  const clusters = useMemo(() => Array.from(new Set(paths.map((p) => p.cluster))).sort(), [paths]);
 
-  const c = summary?.counts;
+  const filteredPaths = useMemo(() => {
+    return paths.filter((p) => {
+      if (clusterFilter !== "all" && p.cluster !== clusterFilter) return false;
+      if (severityFilter !== "all" && p.risk_level !== severityFilter) return false;
+      if (userSearch.trim()) {
+        const needle = userSearch.trim().toLowerCase();
+        const hay = `${p.user_email} ${p.user_name} ${p.okta_group} ${p.role_name} ${p.binding_name}`.toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+  }, [paths, clusterFilter, severityFilter, userSearch]);
+
+  const selectedIncident = useMemo(
+    () => incidents.find((i) => i.id === selectedIncidentId) || incidents[0] || null,
+    [incidents, selectedIncidentId]
+  );
+
+  const selectedRule = useMemo(
+    () => detections.find((d) => d.id === selectedRuleId) || detections[0] || null,
+    [detections, selectedRuleId]
+  );
+
+  const openFindingsCount = summary?.counts.unresolved_findings ?? findings.filter((f) => f.status !== "resolved").length;
+  const openIncidentsCount = summary?.counts.unresolved_incidents ?? incidents.filter((i) => i.status !== "resolved").length;
+
+  const tabs: { key: TabKey; label: string; count?: number }[] = [
+    { key: "overview", label: "Overview" },
+    { key: "paths", label: "Access Paths", count: paths.length },
+    { key: "incidents", label: "Incidents", count: openIncidentsCount },
+    { key: "detections", label: "Detections", count: detections.length },
+    { key: "assistant", label: "Assistant" },
+  ];
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Top Navigation Header */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-3.5">
+      {/* Minimal Header */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex h-16 max-w-[1400px] items-center justify-between gap-4 px-6">
+          {/* Brand: larger transparent logo + clean name only */}
           <div className="flex items-center gap-3">
-            <ClaimBridgeLogo size={38} />
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-semibold tracking-tight text-slate-900">ClaimBridge</h1>
-                <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-600">
-                  {summary?.organization || "Loading..."}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500">Okta-to-Kubernetes Identity, Access-Path &amp; Cross-Log Correlator</p>
-            </div>
+            <ClaimBridgeLogo size={48} />
+            <span className="text-lg font-semibold tracking-tight text-slate-900">ClaimBridge</span>
           </div>
 
+          {/* Primary Navigation */}
+          <nav className="flex items-center gap-1 rounded-lg bg-slate-100/80 p-1" aria-label="Main navigation">
+            {tabs.map((t) => {
+              const active = tab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setTab(t.key)}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    active
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <span>{t.label}</span>
+                  {t.count !== undefined && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.2 text-[10px] font-mono ${
+                        active ? "bg-slate-100 text-slate-700" : "text-slate-400"
+                      }`}
+                    >
+                      {t.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right Utilities: Workspace Switcher, Sync Status, Audit Chain */}
           <div className="flex items-center gap-2.5">
             {workspaces.length > 1 && (
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
-                <span className="hidden sm:inline">Workspace</span>
-                <select
-                  aria-label="Workspace"
-                  value={workspace}
-                  onChange={(e) => switchWorkspace(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
-                >
-                  {workspaces.map((w) => (
-                    <option key={w.name} value={w.name}>
-                      {w.organization}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <select
+                value={activeWorkspace}
+                onChange={(e) => switchWorkspace(e.target.value)}
+                aria-label="Workspace"
+                className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+              >
+                {workspaces.map((w) => (
+                  <option key={w.name} value={w.name}>
+                    {w.organization}
+                  </option>
+                ))}
+              </select>
             )}
-            {summary?.audit_chain?.valid && (
-              <span className="hidden items-center gap-1.5 rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800 sm:inline-flex">
-                <Lock className="h-3.5 w-3.5" />
-                Audit Chain Verified ({summary.audit_chain.entries})
-              </span>
-            )}
+
+            <SyncIndicator sync={syncStatus} />
+
             <button
-              onClick={() => runAction("/api/audit/run")}
-              disabled={busy}
-              className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              type="button"
+              onClick={() => setAuditDrawerOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+              title="View tamper-evident audit chain"
             >
-              {busy ? "Running..." : "Re-run Audit"}
+              <Link2 className="h-3.5 w-3.5 text-emerald-600" />
+              <span className="font-mono">{summary?.audit_chain.entries ?? 0}</span>
             </button>
           </div>
-        </div>
-
-        {/* Clean Tab Bar */}
-        <div className="mx-auto max-w-7xl px-6">
-          <nav className="flex gap-1" aria-label="Dashboard sections">
-            {(
-              [
-                { id: "overview", label: "Overview", icon: Activity },
-                { id: "paths", label: `Access Paths (${paths.length})`, icon: GitBranch },
-                { id: "incidents", label: `Correlated Incidents (${c?.unresolved_incidents ?? incidents.length})`, icon: ShieldAlert },
-                { id: "detections", label: `Detections (${detections.length})`, icon: ShieldCheck },
-                { id: "assistant", label: "Assistant", icon: MessageSquare },
-              ] as const
-            ).map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                onClick={() => setTab(id)}
-                className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
-                  tab === id
-                    ? "border-blue-700 text-blue-800"
-                    : "border-transparent text-slate-500 hover:text-slate-800"
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                {label}
-              </button>
-            ))}
-          </nav>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-6 py-7">
-        {tab === "overview" && summary && c && (
+      <main className="mx-auto max-w-[1400px] px-6 py-6">
+        {/* ================= OVERVIEW TAB ================= */}
+        {tab === "overview" && summary && (
           <div className="space-y-6">
-            {/* Top KPI Cards */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Mapped Access Paths</p>
-                <div className="mt-2 flex items-baseline justify-between">
-                  <span className="text-3xl font-semibold text-slate-900">{c.access_paths}</span>
-                  <span className="text-xs font-medium text-blue-700">{c.privileged_users} privileged users</span>
+            {/* 4 Key Metrics */}
+            <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 bg-white px-5 py-4">
+                <div className="text-xs font-medium text-slate-500">Privileged MFA Gaps</div>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <span className="text-3xl font-semibold tabular-nums text-red-600">
+                    {summary.counts.privileged_users_without_fido2}
+                  </span>
+                  <span className="text-xs text-slate-400">of {summary.counts.privileged_users} privileged</span>
                 </div>
-                <p className="mt-1.5 text-xs text-slate-500">
-                  Across {c.users} Okta identities &amp; {c.clusters} Kubernetes clusters
-                </p>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Privileged MFA Gaps</p>
-                <div className="mt-2 flex items-baseline justify-between">
-                  <span className="text-3xl font-semibold text-rose-700">{c.privileged_users_without_fido2}</span>
-                  <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">
-                    No FIDO2/WebAuthn
+              <div className="rounded-xl border border-slate-200 bg-white px-5 py-4">
+                <div className="text-xs font-medium text-slate-500">Resolved Access Paths</div>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <span className="text-3xl font-semibold tabular-nums text-slate-900">
+                    {summary.counts.access_paths}
+                  </span>
+                  <span className="text-xs text-slate-400">
+                    {summary.counts.users} users · {summary.counts.clusters} cluster{summary.counts.clusters === 1 ? "" : "s"}
                   </span>
                 </div>
-                <p className="mt-1.5 text-xs text-slate-500">
-                  Out of {c.privileged_users} users with cluster-admin, exec, or secrets
-                </p>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Correlated Incidents</p>
-                <div className="mt-2 flex items-baseline justify-between">
-                  <span className="text-3xl font-semibold text-amber-700">{c.unresolved_incidents ?? c.incidents}</span>
-                  <span className="text-xs font-medium text-slate-600">{summary.window_minutes} min window</span>
+              <div className="rounded-xl border border-slate-200 bg-white px-5 py-4">
+                <div className="text-xs font-medium text-slate-500">Open Posture Findings</div>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <span className="text-3xl font-semibold tabular-nums text-amber-600">{openFindingsCount}</span>
+                  <span className="text-xs text-slate-400">{summary.counts.resolved_findings || 0} verified fixed</span>
                 </div>
-                <p className="mt-1.5 text-xs text-slate-500">
-                  {(c.resolved_incidents ?? 0) > 0
-                    ? `${c.resolved_incidents} verified resolved of ${c.incidents} total`
-                    : <>Joined from {c.okta_logs} Okta &amp; {c.k8s_logs} K8s audit events</>}
-                </p>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Validated Sigma Rules</p>
-                <div className="mt-2 flex items-baseline justify-between">
-                  <span className="text-3xl font-semibold text-teal-700">
-                    {c.detections_validated}/{c.detections_total}
-                  </span>
-                  <span className="rounded-full bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-700">
-                    KQL &amp; SPL ready
+              <div className="rounded-xl border border-slate-200 bg-white px-5 py-4">
+                <div className="text-xs font-medium text-slate-500">Open Incidents</div>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <span className="text-3xl font-semibold tabular-nums text-slate-900">{openIncidentsCount}</span>
+                  <span className="text-xs text-slate-400">
+                    {summary.counts.detections_validated}/{summary.counts.detections_total} rules active
                   </span>
                 </div>
-                <p className="mt-1.5 text-xs text-slate-500">Zero false positives on benign validation fixtures</p>
               </div>
-            </div>
+            </section>
 
-            {/* Charts Row 1 */}
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <div className="rounded-xl border border-slate-200 bg-white p-6">
-                <h2 className="text-sm font-semibold text-slate-900">Okta MFA Posture Distribution</h2>
-                <p className="mb-5 text-xs text-slate-500">
-                  Authentication factor strength across all synced Okta users
-                </p>
+            {/* 3 Visual Charts */}
+            <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <h2 className="mb-4 text-sm font-semibold text-slate-900">Okta MFA Posture</h2>
                 <MfaDonutChart data={summary.mfa_posture} />
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-white p-6">
-                <h2 className="text-sm font-semibold text-slate-900">Privileged Kubernetes Capabilities</h2>
-                <p className="mb-5 text-xs text-slate-500">
-                  Number of Okta-to-Kubernetes paths reaching dangerous container permissions
-                </p>
-                <CapabilityBarChart capabilities={summary.capabilities} />
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <h2 className="mb-4 text-sm font-semibold text-slate-900">Exposed Kubernetes Capabilities</h2>
+                <CapabilityBarChart data={summary.capabilities} />
               </div>
-            </div>
 
-            {/* Charts Row 2: Severity + Cluster Risk */}
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <div className="rounded-xl border border-slate-200 bg-white p-6">
-                <h2 className="text-sm font-semibold text-slate-900">Findings &amp; Incidents by Severity</h2>
-                <p className="mb-4 text-xs text-slate-500">
-                  Posture audit findings vs. active cross-layer log correlations
-                </p>
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <h2 className="mb-4 text-sm font-semibold text-slate-900">Open Risk by Severity</h2>
                 <SeverityBreakdownChart
-                  findings={summary.unresolved_findings_by_severity ?? summary.findings_by_severity}
-                  incidents={summary.unresolved_incidents_by_severity ?? summary.incidents_by_severity}
+                  findings={summary.unresolved_findings_by_severity || summary.findings_by_severity}
+                  incidents={summary.unresolved_incidents_by_severity || summary.incidents_by_severity}
                 />
               </div>
+            </section>
 
-              <div className="rounded-xl border border-slate-200 bg-white p-6">
-                <h2 className="text-sm font-semibold text-slate-900">Cluster Risk Breakdown</h2>
-                <p className="mb-4 text-xs text-slate-500">
-                  Exposure summary per Kubernetes cluster connected to Okta OIDC
-                </p>
-                <div className="space-y-3.5">
-                  {Object.entries(summary.cluster_risk).map(([name, stats]) => (
-                    <div key={name} className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
-                      <div className="flex items-center justify-between">
-                        <code className="text-sm font-semibold text-slate-900">{name}</code>
-                        <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-800">
-                          {stats.privileged_paths} privileged / {stats.paths} total paths
-                        </span>
+            {/* Compact Bottom Row: Cluster Exposure + OIDC Claim Posture */}
+            <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-slate-900">Cluster Exposure</h2>
+                  <span className="text-[11px] text-slate-400">Click a cluster to inspect graph</span>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {Object.entries(summary.cluster_risk).map(([name, info]) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => {
+                        setClusterFilter(name);
+                        setTab("paths");
+                      }}
+                      className="flex w-full items-center justify-between py-2.5 text-left transition-colors hover:bg-slate-50 rounded-lg px-2 -mx-2"
+                    >
+                      <span className="font-mono text-xs font-semibold text-slate-900">{name}</span>
+                      <div className="flex items-center gap-4 text-xs text-slate-600 tabular-nums">
+                        <span>{info.paths} paths</span>
+                        <span className="font-medium text-red-600">{info.privileged_paths} privileged</span>
+                        <span>{info.unresolved_findings ?? info.findings} findings</span>
                       </div>
-                      <div className="mt-2.5 grid grid-cols-3 gap-3 text-xs">
-                        <div>
-                          <span className="text-slate-500">Posture Findings</span>
-                          <p className="mt-0.5 font-mono text-sm font-semibold text-slate-900">{stats.unresolved_findings ?? stats.findings}</p>
-                        </div>
-                        <div>
-                          <span className="text-slate-500">Correlated Alerts</span>
-                          <p className="mt-0.5 font-mono text-sm font-semibold text-rose-700">{stats.unresolved_incidents ?? stats.incidents}</p>
-                        </div>
-                        <div>
-                          <span className="text-slate-500">Status</span>
-                          <p className="mt-0.5 font-medium text-amber-700">
-                            {(stats.unresolved_incidents ?? stats.incidents) > 0 ? "Active Alerts" : "Posture Review"}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
-            </div>
 
-            {/* OIDC Configuration Audit Table */}
-            <div className="rounded-xl border border-slate-200 bg-white">
-              <div className="border-b border-slate-200 px-6 py-4">
-                <h2 className="text-sm font-semibold text-slate-900">Okta OIDC Authorization Servers &amp; Claim Filters</h2>
-                <p className="text-xs text-slate-500">
-                  Evaluates group-claim regex scope and ID token lifetimes across Kubernetes OIDC apps
-                </p>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
-                    <tr>
-                      <th className="px-6 py-3 font-medium">OIDC Application</th>
-                      <th className="px-6 py-3 font-medium">Target Clusters</th>
-                      <th className="px-6 py-3 font-medium">Groups Claim Filter</th>
-                      <th className="px-6 py-3 font-medium">ID Token Lifetime</th>
-                      <th className="px-6 py-3 font-medium">Assessment</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {oidcConfigs.map((oc) => {
-                      const broad = oc.groups_claim_filter_value === ".*" || oc.groups_claim_filter_value === ".+";
-                      const longTok = oc.id_token_lifetime_minutes > 60;
-                      return (
-                        <tr key={oc.app_name} className="hover:bg-slate-50/70">
-                          <td className="px-6 py-3.5 font-medium text-slate-900">{oc.app_name}</td>
-                          <td className="px-6 py-3.5 font-mono text-xs text-slate-600">{oc.cluster_targets.join(", ")}</td>
-                          <td className="px-6 py-3.5">
-                            <code className={`rounded px-2 py-0.5 text-xs ${broad ? "bg-rose-50 text-rose-700" : "bg-teal-50 text-teal-700"}`}>
-                              {oc.groups_claim_filter_type}: {oc.groups_claim_filter_value}
-                            </code>
-                          </td>
-                          <td className="px-6 py-3.5 font-mono text-xs text-slate-700">{oc.id_token_lifetime_minutes} min</td>
-                          <td className="px-6 py-3.5 text-xs">
-                            {broad || longTok ? (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 font-medium text-rose-700">
-                                <AlertTriangle className="h-3 w-3" />
-                                {broad ? "Broad .* claim leak" : "Long token TTL"}
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 font-medium text-teal-700">
-                                <CheckCircle2 className="h-3 w-3" /> Scoped (^k8s-)
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Access Paths & Posture Tab */}
-        {tab === "paths" && (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3.5">
-              <div className="flex flex-wrap items-center gap-2">
-                {(["all", "critical", "high", "medium", "low"] as const).map((r) => (
-                  <button
-                    key={r}
-                    onClick={() => setRiskFilter(r)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize ${
-                      riskFilter === r
-                        ? "bg-blue-700 text-white"
-                        : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    {r}
-                  </button>
-                ))}
-              </div>
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={mfaGapOnly}
-                  onChange={(e) => setMfaGapOnly(e.target.checked)}
-                  className="rounded border-slate-300 text-blue-700"
-                />
-                Show only privileged paths missing FIDO2/WebAuthn MFA
-              </label>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
-                    <tr>
-                      <th className="px-5 py-3 font-medium">Okta Identity</th>
-                      <th className="px-5 py-3 font-medium">MFA Posture</th>
-                      <th className="px-5 py-3 font-medium">Okta Group / Claim</th>
-                      <th className="px-5 py-3 font-medium">Cluster &amp; Role</th>
-                      <th className="px-5 py-3 font-medium">Capabilities</th>
-                      <th className="px-5 py-3 font-medium">Risk</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredPaths.map((p) => {
-                      const mb = mfaBadge(p.mfa_posture);
-                      return (
-                        <tr
-                          key={p.id}
-                          onClick={() => setSelectedPath(p)}
-                          className={`cursor-pointer transition-colors hover:bg-blue-50/40 ${
-                            selectedPath?.id === p.id ? "bg-blue-50/60" : ""
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <h2 className="mb-3 text-sm font-semibold text-slate-900">OIDC Groups Claim Audit</h2>
+                <div className="divide-y divide-slate-100">
+                  {oidcConfigs.map((cfg) => {
+                    const isBroad = cfg.groups_claim_filter_value === ".*" || cfg.groups_claim_filter_value === "*";
+                    return (
+                      <div key={cfg.app_name} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-slate-900">{cfg.app_name}</div>
+                          <div className="truncate font-mono text-[11px] text-slate-400">
+                            {cfg.groups_claim_name} · {cfg.id_token_lifetime_minutes}m token
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
+                            isBroad
+                              ? "border-red-200 bg-red-50 text-red-700"
+                              : "border-emerald-200 bg-emerald-50 text-emerald-700"
                           }`}
                         >
-                          <td className="px-5 py-3.5">
-                            <div className="font-medium text-slate-900">{p.user_name}</div>
-                            <div className="text-xs text-slate-500">
-                              {p.user_email}
-                              {p.user_status !== "ACTIVE" && (
-                                <span className="ml-1.5 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
-                                  {p.user_status}
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-5 py-3.5">
-                            <span className={`inline-block rounded-full border px-2.5 py-0.5 text-xs font-medium ${mb.cls}`}>
-                              {mb.text}
-                            </span>
-                          </td>
-                          <td className="px-5 py-3.5">
-                            <code className="text-xs text-slate-800">{p.okta_group}</code>
-                            <div className="text-[11px] text-slate-400">{p.oidc_claim_value}</div>
-                          </td>
-                          <td className="px-5 py-3.5">
-                            <div className="font-mono text-xs font-medium text-slate-900">{p.cluster}</div>
-                            <div className="text-xs text-slate-500">
-                              {p.role_name} ({p.namespace})
-                            </div>
-                            <div className="mt-1 text-[11px] leading-4 text-slate-500 break-words" title={p.binding_kind + "/" + p.binding_name}>
-                              <div>{p.binding_kind}</div>
-                              <div className="font-mono text-slate-700">{p.binding_name}</div>
-                            </div>
-                          </td>
-                          <td className="px-5 py-3.5">
-                            <div className="flex flex-wrap gap-1">
-                              {p.capabilities.slice(0, 3).map((cap) => (
-                                <code key={cap} className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
-                                  {cap}
-                                </code>
-                              ))}
-                            </div>
-                          </td>
-                          <td className="px-5 py-3.5">
-                            <span className={`inline-block rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase ${sevBadge(p.risk_level)}`}>
-                              {p.risk_level} ({p.risk_score})
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {selectedPath && (
-              <div className="rounded-xl border border-blue-200 bg-white p-6">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h3 className="text-sm font-semibold text-slate-900">
-                      Remediation Guidance: {selectedPath.user_name} &rarr; {selectedPath.cluster} ({selectedPath.role_name})
-                    </h3>
-                    <p className="mt-1 text-xs text-slate-600">{selectedPath.okta_recommendation}</p>
-                  </div>
-                  <button
-                    onClick={() => setSelectedPath(null)}
-                    className="text-xs font-medium text-slate-500 hover:text-slate-800"
-                  >
-                    Close
-                  </button>
-                </div>
-                {selectedPath.remediation_yaml && (
-                  <pre className="mt-4 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-800">
-                    {selectedPath.remediation_yaml}
-                  </pre>
-                )}
-              </div>
-            )}
-
-            {/* Posture Findings Summary */}
-            <div className="rounded-xl border border-slate-200 bg-white p-6">
-              <h3 className="text-sm font-semibold text-slate-900">
-                Posture Audit Findings ({findings.filter((f) => f.status !== "resolved").length} open)
-              </h3>
-              {findings.some((f) => f.status === "resolved") && (
-                <p className="mt-1 text-xs text-slate-500">{findings.filter((f) => f.status === "resolved").length} resolved after live verification</p>
-              )}
-              {statusError && <p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{statusError}</p>}
-              <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-                {findings.map((f) => (
-                  <div key={f.id} className={`rounded-lg border p-4 ${f.status === "resolved" ? "border-teal-200 bg-teal-50/30" : "border-slate-200"}`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase ${f.status === "resolved" ? "border-teal-200 bg-teal-50 text-teal-800" : sevBadge(f.severity)}`}>
-                        {f.status === "resolved" ? "resolved" : f.severity}
-                      </span>
-                      <span className="font-mono text-xs text-slate-400">{f.category}</span>
-                    </div>
-                    <h4 className="mt-2 text-sm font-semibold text-slate-900">{f.title}</h4>
-                    <p className="mt-1 text-xs text-slate-600">{f.description}</p>
-                    <p className="mt-2 text-xs font-medium text-teal-800">Fix: {f.remediation}</p>
-                    <VerificationEvidence verification={f.verification} />
-                    <div className="mt-3">
-                      <button
-                        onClick={() => verifyFinding(f.id)}
-                        disabled={Boolean(verifying) || busy}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                      >
-                        {verifying === `finding:${f.id}` ? "Verifying..." : f.status === "resolved" ? "Verify again" : "Verify fix"}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Correlated Incidents Tab */}
-        {tab === "incidents" && (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="space-y-3 lg:col-span-5">
-              <p className="text-xs text-slate-500">
-                {incidents.filter((i) => i.status !== "resolved").length} unresolved &bull; {incidents.filter((i) => i.status === "resolved").length} resolved
-              </p>
-              {statusError && (
-                <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-                  {statusError}
-                </p>
-              )}
-              {incidents.map((inc) => (
-                <button
-                  key={inc.id}
-                  onClick={() => setSelectedIncident(inc)}
-                  className={`w-full rounded-xl border p-4 text-left transition-all ${
-                    selectedIncident?.id === inc.id
-                      ? "border-blue-600 bg-white shadow-sm"
-                      : "border-slate-200 bg-white hover:border-slate-300"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase ${sevBadge(inc.severity)}`}>
-                      {inc.severity}
-                    </span>
-                    <span className="font-mono text-xs text-slate-500">
-                      {inc.id} &bull; {inc.status}
-                    </span>
-                  </div>
-                  <h3 className="mt-2 text-sm font-semibold text-slate-900">{inc.title}</h3>
-                  <p className="mt-1 text-xs text-slate-600">{inc.summary}</p>
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {inc.mitre_techniques.map((t) => (
-                      <span key={t} className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
-                        {t}
-                      </span>
-                    ))}
-                  </div>
-                </button>
-              ))}
-            </div>
-
-            <div className="lg:col-span-7">
-              {selectedIncident ? (
-                <div className="rounded-xl border border-slate-200 bg-white p-6">
-                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase ${sevBadge(selectedIncident.severity)}`}>
-                          {selectedIncident.severity}
-                        </span>
-                        <span className="font-mono text-xs text-slate-500">
-                          {selectedIncident.id} ({selectedIncident.rule_id})
+                          {cfg.groups_claim_filter_type}: {cfg.groups_claim_filter_value}
                         </span>
                       </div>
-                      <h2 className="mt-2 text-base font-semibold text-slate-900">{selectedIncident.title}</h2>
-                      <p className="mt-1 text-xs text-slate-600">{selectedIncident.summary}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-medium capitalize text-slate-500">{selectedIncident.status}</span>
-                      {selectedIncident.status !== "resolved" && (
-                        <button
-                          onClick={() => updateStatus(selectedIncident.id, "acknowledged")}
-                          disabled={Boolean(verifying) || busy || selectedIncident.status === "acknowledged"}
-                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                        >
-                          Acknowledge
-                        </button>
-                      )}
-                      <button
-                        onClick={() => updateStatus(selectedIncident.id, "resolved")}
-                        disabled={Boolean(verifying) || busy}
-                        className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-50"
-                      >
-                        {verifying === `incident:${selectedIncident.id}` ? "Verifying..." : selectedIncident.status === "resolved" ? "Verify again" : "Verify fix"}
-                      </button>
-                    </div>
-                  </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
 
-                  <VerificationEvidence verification={selectedIncident.verification} />
-                  <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Correlated Okta &harr; Kubernetes Timeline
-                  </h3>
-                  <div className="mt-3 space-y-3">
-                    {selectedIncident.timeline.map((ev, idx) => (
-                      <div key={idx} className="flex gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
-                        <span
-                          className={`mt-0.5 h-fit rounded px-2 py-0.5 text-[11px] font-semibold uppercase ${
-                            ev.layer === "okta" ? "bg-blue-100 text-blue-800" : "bg-teal-100 text-teal-800"
-                          }`}
-                        >
-                          {ev.layer}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <code className="text-xs font-semibold text-slate-900">{ev.event_type}</code>
-                            <span className="font-mono text-[11px] text-slate-500">{ev.timestamp}</span>
-                          </div>
-                          <p className="mt-1 text-xs text-slate-700">{ev.summary}</p>
-                          <div className="mt-1.5 flex flex-wrap gap-3 text-[11px] text-slate-500">
-                            <span>Actor: {ev.actor}</span>
-                            {ev.ip && <span>IP: {ev.ip}</span>}
-                            <span>Outcome: {ev.outcome}</span>
+        {/* ================= ACCESS PATHS TAB (D3 GRAPH CENTERPIECE) ================= */}
+        {tab === "paths" && (
+          <div className="space-y-6">
+            {/* Filter Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Filter user, group, role..."
+                    className="h-8 w-56 rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                {clusters.length > 1 && (
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 h-8">
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
+                    <select
+                      value={clusterFilter}
+                      onChange={(e) => setClusterFilter(e.target.value)}
+                      className="bg-transparent text-xs font-medium text-slate-700 focus:outline-none"
+                    >
+                      <option value="all">All clusters</option>
+                      {clusters.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5">
+                  {["all", "critical", "high", "medium", "low"].map((sev) => (
+                    <button
+                      key={sev}
+                      type="button"
+                      onClick={() => setSeverityFilter(sev)}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition-colors ${
+                        severityFilter === sev
+                          ? "bg-slate-900 text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {sev}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <span className="font-mono text-xs text-slate-500">
+                {filteredPaths.length} of {paths.length} paths
+              </span>
+            </div>
+
+            {/* Interactive D3.js Attack-Path Graph */}
+            <AttackPathGraph
+              paths={filteredPaths}
+              selectedPathId={drawerPaths?.items[0]?.id || null}
+              onSelectPaths={(label, matched) => setDrawerPaths({ title: label, items: matched })}
+            />
+
+            {/* Compact Posture Findings List */}
+            <section className="rounded-xl border border-slate-200 bg-white">
+              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+                <h2 className="text-sm font-semibold text-slate-900">Posture Findings</h2>
+                <span className="text-xs text-slate-500">
+                  {openFindingsCount} open · {findings.length - openFindingsCount} verified fixed
+                </span>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {findings.map((f) => {
+                  const isChanged = highlightedIds.has(f.id);
+                  return (
+                    <div
+                      key={f.id}
+                      onClick={() => setDrawerFinding(f)}
+                      className={`flex cursor-pointer items-center justify-between gap-4 px-5 py-3 transition-colors hover:bg-slate-50 ${
+                        isChanged ? "bg-emerald-50/70" : ""
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${SEV_DOT[f.severity] || "bg-slate-400"}`} />
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium text-slate-900">{f.title}</div>
+                          <div className="truncate font-mono text-[11px] text-slate-500">
+                            {f.cluster || "org-wide"} · {f.subject}
                           </div>
                         </div>
                       </div>
-                    ))}
-                  </div>
-
-                  <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Recommended Containment Actions
-                  </h3>
-                  <ul className="mt-2 list-disc space-y-1.5 pl-5 text-xs text-slate-700">
-                    {selectedIncident.recommended_actions.map((act, idx) => (
-                      <li key={idx}>{act}</li>
-                    ))}
-                  </ul>
-                </div>
-              ) : (
-                <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-                  Select an incident to inspect its cross-layer timeline.
-                </div>
-              )}
-            </div>
+                      <div className="flex shrink-0 items-center gap-2.5" onClick={(e) => e.stopPropagation()}>
+                        <SeverityPill level={f.severity} />
+                        <StatusPill status={f.status} />
+                        {f.status !== "resolved" && (
+                          <button
+                            type="button"
+                            disabled={verifyingId === f.id}
+                            onClick={() => handleVerifyFix("finding", f.id)}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                          >
+                            {verifyingId === f.id ? "Checking..." : "Verify fix"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
           </div>
         )}
 
-        {/* Detections Tab */}
-        {tab === "detections" && (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="space-y-2.5 lg:col-span-5">
-              {detections.map((d) => (
-                <button
-                  key={d.id}
-                  onClick={() => setSelectedRule(d)}
-                  className={`w-full rounded-xl border p-4 text-left transition-all ${
-                    selectedRule?.id === d.id
-                      ? "border-blue-600 bg-white shadow-sm"
-                      : "border-slate-200 bg-white hover:border-slate-300"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs font-semibold text-blue-800">{d.id}</span>
-                    <span className="rounded-full border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-800">
-                      {d.validated ? "Validated" : "Unvalidated"} &bull; {d.converter_used}
-                    </span>
-                  </div>
-                  <h3 className="mt-1.5 text-sm font-semibold text-slate-900">{d.title}</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Attack {d.attack_passed}/{d.attack_total} &bull; Benign {d.benign_passed}/{d.benign_total} &bull; Layer: {d.layer}
-                  </p>
-                </button>
-              ))}
+        {/* ================= INCIDENTS TAB (TWO-LANE VISUAL TIMELINE) ================= */}
+        {tab === "incidents" && (
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[320px_1fr]">
+            {/* Compact Left Incident Rail */}
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <div className="border-b border-slate-200 px-4 py-3 text-xs font-semibold text-slate-700">
+                Correlated Incidents ({incidents.length})
+              </div>
+              <div className="max-h-[700px] divide-y divide-slate-100 overflow-y-auto">
+                {incidents.map((inc) => {
+                  const active = selectedIncident?.id === inc.id;
+                  const isChanged = highlightedIds.has(inc.id);
+                  return (
+                    <button
+                      key={inc.id}
+                      type="button"
+                      onClick={() => setSelectedIncidentId(inc.id)}
+                      className={`w-full px-4 py-3 text-left transition-colors ${
+                        active ? "bg-blue-50/70" : isChanged ? "bg-emerald-50/60" : "hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-slate-500">
+                          <span className={`h-2 w-2 rounded-full ${SEV_DOT[inc.severity] || "bg-slate-400"}`} />
+                          {inc.rule_id}
+                        </span>
+                        <StatusPill status={inc.status} />
+                      </div>
+                      <div className="mt-1 line-clamp-1 text-xs font-semibold text-slate-900">{inc.title}</div>
+                      <div className="mt-1 flex items-center justify-between font-mono text-[11px] text-slate-500">
+                        <span className="truncate">{inc.target_email || inc.actor_email}</span>
+                        <span className="shrink-0">{inc.timeline.length} events</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="lg:col-span-7">
-              {selectedRule && (
-                <div className="rounded-xl border border-slate-200 bg-white p-6">
+            {/* Right Two-Lane Visual Timeline Canvas */}
+            {selectedIncident ? (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <SeverityPill level={selectedIncident.severity} />
+                        <StatusPill status={selectedIncident.status} />
+                        <span className="font-mono text-xs text-slate-400">{selectedIncident.id}</span>
+                        {selectedIncident.mitre_techniques.map((m) => (
+                          <span key={m} className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                            {m}
+                          </span>
+                        ))}
+                      </div>
+                      <h2 className="mt-2 text-base font-semibold text-slate-900">{selectedIncident.title}</h2>
+                      <p className="mt-1 text-sm text-slate-600">{selectedIncident.summary}</p>
+                    </div>
+
+                    {selectedIncident.status !== "resolved" && (
+                      <button
+                        type="button"
+                        disabled={verifyingId === selectedIncident.id}
+                        onClick={() => handleVerifyFix("incident", selectedIncident.id)}
+                        className="shrink-0 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        {verifyingId === selectedIncident.id ? "Checking..." : "Verify fix"}
+                      </button>
+                    )}
+                  </div>
+
+                  {selectedIncident.verification?.message && (
+                    <div
+                      className={`mt-3 rounded-lg border px-3.5 py-2 text-xs ${
+                        selectedIncident.verification.result === "fixed"
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                          : "border-amber-200 bg-amber-50 text-amber-900"
+                      }`}
+                    >
+                      {selectedIncident.verification.message}
+                    </div>
+                  )}
+
+                  <div className="mt-5">
+                    <IncidentTimeline events={selectedIncident.timeline} />
+                  </div>
+
+                  {selectedIncident.recommended_actions.length > 0 && (
+                    <div className="mt-5 border-t border-slate-100 pt-4">
+                      <div className="mb-2 text-xs font-semibold text-slate-700">Recommended Actions</div>
+                      <ul className="space-y-1.5 text-xs text-slate-600">
+                        {selectedIncident.recommended_actions.map((act, i) => (
+                          <li key={i} className="flex items-start gap-2">
+                            <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-slate-400" />
+                            <span>{act}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex h-64 items-center justify-center rounded-xl border border-slate-200 bg-white text-sm text-slate-400">
+                Select an incident to inspect its cross-layer timeline.
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= DETECTIONS TAB (RULE RAIL + CODE PANEL) ================= */}
+        {tab === "detections" && (
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[320px_1fr]">
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <div className="border-b border-slate-200 px-4 py-3 text-xs font-semibold text-slate-700">
+                Detection Rules ({detections.length})
+              </div>
+              <div className="divide-y divide-slate-100">
+                {detections.map((rule) => {
+                  const active = selectedRule?.id === rule.id;
+                  return (
+                    <button
+                      key={rule.id}
+                      type="button"
+                      onClick={() => setSelectedRuleId(rule.id)}
+                      className={`w-full px-4 py-3 text-left transition-colors ${
+                        active ? "bg-blue-50/70" : "hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-slate-500">
+                          <span className={`h-2 w-2 rounded-full ${SEV_DOT[rule.severity] || "bg-slate-400"}`} />
+                          {rule.id}
+                        </span>
+                        {rule.validated && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700">
+                            <CheckCircle2 className="h-3 w-3" /> pySigma
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-xs font-semibold text-slate-900">{rule.title}</div>
+                      <div className="mt-1 font-mono text-[10px] uppercase tracking-wide text-slate-400">
+                        {rule.layer.replace("_", " ")}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {selectedRule && (
+              <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <div className="border-b border-slate-200 p-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h2 className="text-base font-semibold text-slate-900">{selectedRule.title}</h2>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-semibold text-slate-500">{selectedRule.id}</span>
+                        <SeverityPill level={selectedRule.severity} />
+                        {selectedRule.mitre_techniques.map((m) => (
+                          <span key={m} className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                            {m}
+                          </span>
+                        ))}
+                      </div>
+                      <h2 className="mt-1.5 text-base font-semibold text-slate-900">{selectedRule.title}</h2>
                       <p className="mt-1 text-xs text-slate-600">{selectedRule.description}</p>
                     </div>
-                    <div className="flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
-                      {(["sigma", "kql", "spl"] as const).map((fmt) => (
+                  </div>
+
+                  {/* Format Tabs */}
+                  <div className="mt-4 flex items-center justify-between">
+                    <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+                      {[
+                        { k: "sigma" as const, label: "Sigma YAML" },
+                        { k: "kql" as const, label: "Sentinel KQL" },
+                        { k: "spl" as const, label: "Splunk SPL" },
+                      ].map((f) => (
                         <button
-                          key={fmt}
-                          onClick={() => setRuleFormat(fmt)}
-                          className={`rounded-md px-3 py-1 font-medium uppercase ${
-                            ruleFormat === fmt ? "bg-white text-blue-800 shadow-xs" : "text-slate-600"
+                          key={f.k}
+                          type="button"
+                          onClick={() => setRuleFormat(f.k)}
+                          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                            ruleFormat === f.k ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
                           }`}
                         >
-                          {fmt === "sigma" ? "Sigma YAML" : fmt === "kql" ? "Sentinel KQL" : "Splunk SPL"}
+                          {f.label}
                         </button>
                       ))}
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const code =
+                          ruleFormat === "sigma"
+                            ? selectedRule.sigma_yaml
+                            : ruleFormat === "kql"
+                              ? selectedRule.sentinel_kql
+                              : selectedRule.splunk_spl;
+                        handleCopy(selectedRule.id + ruleFormat, code);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      {copiedKey === selectedRule.id + ruleFormat ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" /> Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" /> Copy
+                        </>
+                      )}
+                    </button>
                   </div>
-                  <pre className="mt-4 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-800">
-                    {ruleFormat === "sigma"
-                      ? selectedRule.sigma_yaml
-                      : ruleFormat === "kql"
-                        ? selectedRule.sentinel_kql
-                        : selectedRule.splunk_spl}
-                  </pre>
                 </div>
-              )}
-            </div>
+
+                <pre className="flex-1 overflow-x-auto bg-slate-950 p-5 font-mono text-xs leading-relaxed text-slate-100">
+                  {ruleFormat === "sigma"
+                    ? selectedRule.sigma_yaml
+                    : ruleFormat === "kql"
+                      ? selectedRule.sentinel_kql
+                      : selectedRule.splunk_spl}
+                </pre>
+              </div>
+            )}
           </div>
         )}
 
-        {/* Assistant Tab */}
+        {/* ================= ASSISTANT TAB ================= */}
         {tab === "assistant" && (
-          <div className="mx-auto max-w-3xl rounded-xl border border-slate-200 bg-white p-6">
-            <h2 className="text-base font-semibold text-slate-900">ClaimBridge Security Assistant</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              Powered by Google Gemini (gemini-3.5-flash-lite) when GEMINI_API_KEY is set, with a deterministic offline fallback.
-            </p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {[
-                "Which privileged users lack phishing-resistant MFA?",
-                "Summarize the correlated Okta and Kubernetes incidents",
-                "Are any suspended users still mapped to prod clusters?",
-                "What OIDC group-claim misconfigurations were found?",
-              ].map((q) => (
-                <button
-                  key={q}
-                  onClick={() => submitQuestion(q)}
-                  className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 hover:border-blue-300 hover:bg-blue-50"
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-5 max-h-96 space-y-3 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/60 p-4">
-              {chat.length === 0 ? (
-                <p className="text-xs text-slate-500">Ask a question above or select one of the suggested prompts.</p>
+          <div className="mx-auto flex max-w-3xl flex-col rounded-xl border border-slate-200 bg-white">
+            <div className="flex-1 space-y-4 p-6 min-h-[420px]">
+              {messages.length === 0 ? (
+                <div className="py-12 text-center">
+                  <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-700">
+                    <ShieldCheck className="h-5 w-5" />
+                  </div>
+                  <h2 className="text-sm font-semibold text-slate-900">Ask ClaimBridge</h2>
+                  <div className="mt-5 flex flex-wrap justify-center gap-2">
+                    {[
+                      "Who has cluster-admin without FIDO2 MFA?",
+                      "Which suspended users still have Kubernetes access?",
+                      "Summarize the highest-risk correlated incident",
+                      "How should we tighten the OIDC groups claim?",
+                    ].map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => handleAsk(prompt)}
+                        className="rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs text-slate-700 hover:bg-slate-100"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ) : (
-                chat.map((m, i) => (
-                  <div
-                    key={i}
-                    className={`rounded-lg p-3.5 text-xs whitespace-pre-wrap ${
-                      m.role === "user"
-                        ? "ml-10 bg-blue-700 text-white"
-                        : "mr-10 border border-slate-200 bg-white text-slate-800"
-                    }`}
-                  >
-                    {m.text}
-                    {m.meta && <div className="mt-2 text-[10px] text-slate-400">Source: {m.meta}</div>}
+                messages.map((m, i) => (
+                  <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+                    <div
+                      className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed ${
+                        m.role === "user"
+                          ? "bg-slate-900 text-white"
+                          : "border border-slate-200 bg-slate-50 text-slate-800 whitespace-pre-wrap"
+                      }`}
+                    >
+                      {m.text}
+                      {m.meta && <div className="mt-2 font-mono text-[10px] text-slate-400">{m.meta}</div>}
+                    </div>
                   </div>
                 ))
               )}
@@ -1023,27 +887,202 @@ export default function App() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                submitQuestion();
+                handleAsk();
               }}
-              className="mt-4 flex gap-2"
+              className="flex items-center gap-2 border-t border-slate-200 p-4"
             >
               <input
+                type="text"
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
-                placeholder="Ask about MFA posture gaps, access paths, OIDC claims, or correlated incidents..."
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                placeholder="Ask about access paths, MFA gaps, or correlated incidents..."
+                className="flex-1 rounded-lg border border-slate-200 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
               />
               <button
                 type="submit"
-                disabled={asking}
-                className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+                disabled={asking || !question.trim()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
               >
-                {asking ? "Thinking..." : "Ask"}
+                <Send className="h-3.5 w-3.5" />
+                {asking ? "Thinking..." : "Send"}
               </button>
             </form>
           </div>
         )}
       </main>
+
+      {/* ================= SLIDE-OVER DRAWER: ACCESS PATH DETAILS ================= */}
+      <DetailDrawer
+        open={Boolean(drawerPaths)}
+        title={drawerPaths?.title || ""}
+        subtitle={
+          drawerPaths ? `${drawerPaths.items.length} connected access path${drawerPaths.items.length === 1 ? "" : "s"}` : ""
+        }
+        onClose={() => setDrawerPaths(null)}
+      >
+        <div className="space-y-5">
+          {drawerPaths?.items.map((p) => (
+            <div key={p.id} className="rounded-xl border border-slate-200 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold text-slate-900">{p.user_name || p.user_email}</div>
+                  <div className="truncate font-mono text-xs text-slate-500">{p.user_email}</div>
+                </div>
+                <SeverityPill level={p.risk_level} />
+              </div>
+
+              <dl className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="rounded-lg bg-slate-50 px-3 py-2">
+                  <dt className="text-[10px] uppercase tracking-wide text-slate-400">Status / MFA</dt>
+                  <dd className="mt-0.5 font-mono text-slate-800">
+                    {p.user_status} · {p.mfa_posture}
+                  </dd>
+                </div>
+                <div className="rounded-lg bg-slate-50 px-3 py-2">
+                  <dt className="text-[10px] uppercase tracking-wide text-slate-400">Cluster</dt>
+                  <dd className="mt-0.5 font-mono text-slate-800">
+                    {p.cluster} {p.namespace ? `(${p.namespace})` : "(cluster)"}
+                  </dd>
+                </div>
+                <div className="rounded-lg bg-slate-50 px-3 py-2">
+                  <dt className="text-[10px] uppercase tracking-wide text-slate-400">Okta Group / Claim</dt>
+                  <dd className="mt-0.5 truncate font-mono text-slate-800">{p.oidc_claim_value || p.okta_group || "Direct"}</dd>
+                </div>
+                <div className="rounded-lg bg-slate-50 px-3 py-2">
+                  <dt className="text-[10px] uppercase tracking-wide text-slate-400">Binding → Role</dt>
+                  <dd className="mt-0.5 truncate font-mono text-slate-800">
+                    {p.binding_name} → {p.role_name}
+                  </dd>
+                </div>
+              </dl>
+
+              {p.capabilities.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {p.capabilities.map((cap) => (
+                    <span
+                      key={cap}
+                      className="rounded border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700"
+                    >
+                      {cap}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {p.okta_recommendation && (
+                <div className="rounded-lg border border-blue-100 bg-blue-50/60 px-3 py-2 text-xs text-blue-900">
+                  <span className="font-semibold">Okta fix: </span>
+                  {p.okta_recommendation}
+                </div>
+              )}
+
+              {p.remediation_yaml && (
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-600">Kubernetes Remediation YAML</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(p.id, p.remediation_yaml)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-900"
+                    >
+                      {copiedKey === p.id ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                      {copiedKey === p.id ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                  <pre className="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] text-slate-100">
+                    {p.remediation_yaml}
+                  </pre>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </DetailDrawer>
+
+      {/* ================= SLIDE-OVER DRAWER: FINDING DETAILS ================= */}
+      <DetailDrawer
+        open={Boolean(drawerFinding)}
+        title={drawerFinding?.title || ""}
+        subtitle={drawerFinding ? `${drawerFinding.id} · ${drawerFinding.cluster || "org-wide"}` : ""}
+        badge={drawerFinding ? <SeverityPill level={drawerFinding.severity} /> : undefined}
+        onClose={() => setDrawerFinding(null)}
+      >
+        {drawerFinding && (
+          <div className="space-y-4">
+            <p className="text-sm leading-relaxed text-slate-700">{drawerFinding.description}</p>
+
+            <dl className="grid grid-cols-2 gap-3 text-xs">
+              <div className="rounded-lg bg-slate-50 px-3 py-2">
+                <dt className="text-[10px] uppercase tracking-wide text-slate-400">Subject</dt>
+                <dd className="mt-0.5 font-mono text-slate-800">{drawerFinding.subject}</dd>
+              </div>
+              <div className="rounded-lg bg-slate-50 px-3 py-2">
+                <dt className="text-[10px] uppercase tracking-wide text-slate-400">Status</dt>
+                <dd className="mt-0.5">
+                  <StatusPill status={drawerFinding.status} />
+                </dd>
+              </div>
+            </dl>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
+              <div className="mb-1 font-semibold text-slate-900">Remediation</div>
+              {drawerFinding.remediation}
+            </div>
+
+            {drawerFinding.verification?.message && (
+              <div
+                className={`rounded-lg border p-3.5 text-xs ${
+                  drawerFinding.verification.result === "fixed"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-amber-200 bg-amber-50 text-amber-900"
+                }`}
+              >
+                <div className="font-semibold">Latest Verification</div>
+                <p className="mt-1">{drawerFinding.verification.message}</p>
+              </div>
+            )}
+
+            {drawerFinding.status !== "resolved" && (
+              <button
+                type="button"
+                disabled={verifyingId === drawerFinding.id}
+                onClick={() => handleVerifyFix("finding", drawerFinding.id)}
+                className="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                {verifyingId === drawerFinding.id ? "Checking live sources..." : "Verify fix"}
+              </button>
+            )}
+          </div>
+        )}
+      </DetailDrawer>
+
+      {/* ================= SLIDE-OVER DRAWER: AUDIT TRAIL ================= */}
+      <DetailDrawer
+        open={auditDrawerOpen}
+        title="Audit Chain"
+        subtitle={
+          summary?.audit_chain.valid
+            ? `Verified SHA-256 chain · ${summary.audit_chain.entries} entries`
+            : "Chain status unavailable"
+        }
+        onClose={() => setAuditDrawerOpen(false)}
+      >
+        <div className="space-y-2.5">
+          {[...auditEntries].reverse().map((entry, idx) => (
+            <div key={idx} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono font-semibold text-slate-900">{entry.action}</span>
+                <span className="font-mono text-[10px] text-slate-400">{entry.timestamp.slice(0, 19)}Z</span>
+              </div>
+              <div className="mt-1 font-mono text-[10px] text-slate-500">
+                hash: {entry.hash.slice(0, 16)}…
+              </div>
+            </div>
+          ))}
+        </div>
+      </DetailDrawer>
     </div>
   );
 }
+
+export default App;

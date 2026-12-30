@@ -1,95 +1,96 @@
-interface DonutSlice {
-  label: string;
-  value: number;
-  color: string;
-}
-
 export function MfaDonutChart({ data }: { data: Record<string, number> }) {
-  const slices: DonutSlice[] = [
-    { label: "Phishing-Resistant (FIDO2)", value: data.phishing_resistant || 0, color: "#0D9488" },
-    { label: "Push / TOTP", value: data.push_or_totp || 0, color: "#2563EB" },
-    { label: "SMS / Email", value: data.weak_sms_or_email || 0, color: "#F59E0B" },
-    { label: "No MFA Enrolled", value: data.none || 0, color: "#DC2626" },
-  ];
-  const total = slices.reduce((acc, s) => acc + s.value, 0) || 1;
-  const radius = 56;
-  const circumference = 2 * Math.PI * radius;
+  const palette: Record<string, { label: string; color: string }> = {
+    fido2: { label: "FIDO2 / WebAuthn", color: "#059669" },
+    push_or_totp: { label: "Push / TOTP", color: "#2563EB" },
+    sms_or_weak: { label: "SMS / Weak", color: "#D97706" },
+    none: { label: "No MFA", color: "#DC2626" },
+  };
+  const entries = Object.entries(palette).map(([k, meta]) => ({
+    key: k,
+    label: meta.label,
+    color: meta.color,
+    value: data[k] || 0,
+  }));
+  const total = entries.reduce((sum, e) => sum + e.value, 0) || 1;
+  const r = 46;
+  const c = 2 * Math.PI * r;
   let offset = 0;
 
   return (
     <div className="flex items-center gap-6">
-      <div className="relative h-36 w-36 shrink-0">
-        <svg viewBox="0 0 140 140" className="h-36 w-36 -rotate-90">
-          <circle cx="70" cy="70" r={radius} fill="none" stroke="#F1F5F9" strokeWidth="18" />
-          {slices.map((s) => {
-            const len = (s.value / total) * circumference;
-            const dash = `${len} ${circumference - len}`;
-            const curOffset = offset;
-            offset += len;
-            if (s.value === 0) return null;
-            return (
+      <div className="relative h-32 w-32 shrink-0">
+        <svg viewBox="0 0 120 120" className="h-32 w-32 -rotate-90">
+          <circle cx="60" cy="60" r={r} fill="none" stroke="#F1F5F9" strokeWidth="14" />
+          {entries.map((e) => {
+            const len = (e.value / total) * c;
+            const seg = (
               <circle
-                key={s.label}
-                cx="70"
-                cy="70"
-                r={radius}
+                key={e.key}
+                cx="60"
+                cy="60"
+                r={r}
                 fill="none"
-                stroke={s.color}
-                strokeWidth="18"
-                strokeDasharray={dash}
-                strokeDashoffset={-curOffset}
+                stroke={e.color}
+                strokeWidth="14"
+                strokeDasharray={`${len} ${c - len}`}
+                strokeDashoffset={-offset}
               />
             );
+            offset += len;
+            return e.value > 0 ? seg : null;
           })}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-2xl font-semibold text-slate-900">{total}</span>
-          <span className="text-xs text-slate-500">Users</span>
+          <span className="text-2xl font-semibold tabular-nums text-slate-900">{total}</span>
+          <span className="text-[11px] text-slate-500">users</span>
         </div>
       </div>
-      <div className="flex-1 space-y-2.5">
-        {slices.map((s) => (
-          <div key={s.label} className="flex items-center justify-between text-sm">
-            <div className="flex items-center gap-2 text-slate-700">
-              <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: s.color }} />
-              <span>{s.label}</span>
+      <div className="flex-1 space-y-2">
+        {entries.map((e) => {
+          const pct = Math.round((e.value / total) * 100);
+          return (
+            <div key={e.key} className="flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: e.color }} />
+                <span className="text-slate-700">{e.label}</span>
+              </div>
+              <span className="font-mono text-slate-900 tabular-nums">
+                {e.value} <span className="text-slate-400">({pct}%)</span>
+              </span>
             </div>
-            <span className="font-mono font-medium text-slate-900">
-              {s.value} <span className="text-xs text-slate-400">({Math.round((s.value / total) * 100)}%)</span>
-            </span>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
 }
 
-export function CapabilityBarChart({ capabilities }: { capabilities: Record<string, number> }) {
-  const entries = Object.entries(capabilities).slice(0, 6);
+export function CapabilityBarChart({ data }: { data: Record<string, number> }) {
+  const entries = Object.entries(data)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
   const max = Math.max(...entries.map(([, v]) => v), 1);
 
   if (entries.length === 0) {
-    return <p className="text-sm text-slate-500">No privileged capabilities mapped yet.</p>;
+    return <p className="py-8 text-center text-xs text-slate-400">No privileged capabilities detected</p>;
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       {entries.map(([cap, count]) => {
-        const pct = Math.max(8, Math.round((count / max) * 100));
-        const barColor =
-          cap === "cluster-admin" || cap === "wildcard-access"
-            ? "bg-rose-600"
-            : cap.includes("secret") || cap.includes("exec")
-              ? "bg-blue-700"
-              : "bg-teal-600";
+        const isCrit = cap === "cluster-admin" || cap === "secrets:read" || cap === "rbac:escalate";
+        const barColor = isCrit ? "bg-red-500" : "bg-blue-600";
         return (
           <div key={cap} className="space-y-1">
             <div className="flex items-center justify-between text-xs">
-              <code className="font-medium text-slate-800">{cap}</code>
-              <span className="font-mono text-slate-600">{count} paths</span>
+              <span className="font-mono text-slate-700">{cap}</span>
+              <span className="font-mono font-medium tabular-nums text-slate-900">{count}</span>
             </div>
-            <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-              <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className={`h-full rounded-full ${barColor}`}
+                style={{ width: `${Math.max(8, Math.round((count / max) * 100))}%` }}
+              />
             </div>
           </div>
         );
@@ -109,7 +110,7 @@ export function SeverityBreakdownChart({
     { key: "critical", label: "Critical", color: "#DC2626" },
     { key: "high", label: "High", color: "#EA580C" },
     { key: "medium", label: "Medium", color: "#D97706" },
-    { key: "low", label: "Low", color: "#0284C7" },
+    { key: "low", label: "Low", color: "#2563EB" },
   ];
   const maxVal = Math.max(
     ...levels.map((l) => Math.max(findings[l.key] || 0, incidents[l.key] || 0)),
@@ -117,41 +118,44 @@ export function SeverityBreakdownChart({
   );
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-5 text-xs text-slate-500">
-        <span className="flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-sm bg-blue-700" /> Posture Findings
+    <div className="space-y-3">
+      <div className="flex items-center gap-4 text-[11px] text-slate-500">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-sm bg-slate-800" /> Findings
         </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" /> Correlated Incidents
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-sm bg-slate-300" /> Incidents
         </span>
       </div>
-      <div className="grid grid-cols-4 gap-4 pt-2">
-        {levels.map((lvl) => {
-          const fVal = findings[lvl.key] || 0;
-          const iVal = incidents[lvl.key] || 0;
-          const fH = Math.round((fVal / maxVal) * 92);
-          const iH = Math.round((iVal / maxVal) * 92);
+      <div className="space-y-2.5">
+        {levels.map((l) => {
+          const f = findings[l.key] || 0;
+          const inc = incidents[l.key] || 0;
           return (
-            <div key={lvl.key} className="flex flex-col items-center">
-              <div className="flex h-28 items-end gap-2">
-                <div className="flex flex-col items-center">
-                  <span className="mb-1 font-mono text-xs text-slate-700">{fVal}</span>
+            <div key={l.key} className="grid grid-cols-[64px_1fr_54px] items-center gap-3 text-xs">
+              <span className="font-medium text-slate-700">{l.label}</span>
+              <div className="space-y-1">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                   <div
-                    className="w-6 rounded-t bg-blue-700 transition-all"
-                    style={{ height: `${Math.max(fVal > 0 ? 10 : 3, fH)}px` }}
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${f > 0 ? Math.max(6, (f / maxVal) * 100) : 0}%`,
+                      backgroundColor: l.color,
+                    }}
                   />
                 </div>
-                <div className="flex flex-col items-center">
-                  <span className="mb-1 font-mono text-xs text-slate-700">{iVal}</span>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                   <div
-                    className="w-6 rounded-t bg-amber-500 transition-all"
-                    style={{ height: `${Math.max(iVal > 0 ? 10 : 3, iH)}px` }}
+                    className="h-full rounded-full opacity-45"
+                    style={{
+                      width: `${inc > 0 ? Math.max(6, (inc / maxVal) * 100) : 0}%`,
+                      backgroundColor: l.color,
+                    }}
                   />
                 </div>
               </div>
-              <span className="mt-2 text-xs font-medium" style={{ color: lvl.color }}>
-                {lvl.label}
+              <span className="text-right font-mono text-[11px] tabular-nums text-slate-600">
+                {f} / {inc}
               </span>
             </div>
           );
