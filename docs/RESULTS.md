@@ -308,8 +308,6 @@ The 8 Sigma rules were evaluated against the events loaded in the live workspace
 
 Seven of the eight rules matched live events, for a total of **31 matches**. In the initial run, five rules matched 24 events. CB-SIG-005 then missed all five `kubectl exec` requests because exec over the WebSocket protocol is audited as verb `get`, while the rule required `create`; it now matches both `create` and `get`, while ordinary pod reads remain unmatched. CB-SIG-004 missed the claim changes because Okta logs creation of a new claim as `oauth2.claim.created`; it now also matches `oauth2.claim.created` and `oauth2.claim.updated`.
 
-A screen recording of this live run is in `docs/demo.mp4`.
-
 ### Verification of Remediation
 
 The dashboard's **Verify fix** action was tested automatically against local copies of this workspace, using a stub Okta server and stubbed Kubernetes reads. It left findings and incidents open while their conditions remained, closed them after simulated changes removed those conditions, preserved the result across reloads and audit reruns, and recorded each check in the hash-chained audit trail. It also left items open when either source failed to return data. No remediation was applied to the real Okta organization or the kind cluster as part of these tests.
