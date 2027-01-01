@@ -79,7 +79,7 @@ The project builds on Andrew Jones's [Okta for Beginners: Build a Real IAM Proje
   <img src="docs/assets/architecture.png" alt="ClaimBridge architecture" width="100%" />
 </p>
 
-*Figure 1: ClaimBridge reads identity configuration and logs from Okta and Kubernetes into a read-only local trust boundary, maps OIDC access paths, correlates cross-layer attacks, validates Sigma rules with pySigma, and exposes findings through SIEM exports, a local dashboard, a Gemini assistant, and an MCP server.*
+<p align="center"><b>Figure 1:</b> ClaimBridge System Architecture</p>
 
 1. **Ingest Okta Identity Data:** ClaimBridge pulls users, groups, group rules, MFA factors, OIDC authorization server claim filters, and System Logs from **Okta Identity** (via live read-only API or offline snapshot).
 2. **Ingest Kubernetes RBAC & OIDC Flags:** Kubernetes `ClusterRole`, `Role`, `ClusterRoleBinding`, `RoleBinding`, and `kube-apiserver` `--oidc-*` flags are loaded from **Kubernetes Clusters** into the **Access-Path Graph**.
