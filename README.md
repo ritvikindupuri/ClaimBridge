@@ -18,7 +18,8 @@
   <a href="#benchmarks--audit-results">Benchmarks &amp; Audit Results</a> &bull;
   <a href="#known-limits">Known Limits</a> &bull;
   <a href="docs/RESULTS.md">Full Results</a> &bull;
-  <a href="docs/MCP.md">MCP Guide</a>
+  <a href="docs/MCP.md">MCP Guide</a> &bull;
+  <a href="docs/ClaimBridge_Technical_Documentation.pdf">Technical Documentation (PDF)</a>
 </p>
 
 ---
@@ -386,7 +387,7 @@ ClaimBridge was validated across three dimensions: real public Kubernetes RBAC m
 | Live Okta Integrator validation | **43 Okta API calls**, **9 users**, **6 groups**, **83 System Log events**, **13 access paths**, **10 posture findings**, **13 correlated incidents** |
 | Automated test suite | **27/27 tests passing** + live MCP stdio handshake verified on Linux and Windows CI |
 
-See **[docs/RESULTS.md](docs/RESULTS.md)** for the full methodology, plain-English analysis, and dashboard screenshots backing up every number.
+See **[docs/RESULTS.md](docs/RESULTS.md)** for the full methodology, plain-English analysis, and dashboard screenshots backing up every number. The **[Technical Documentation PDF](docs/ClaimBridge_Technical_Documentation.pdf)** covers the architecture, Okta and Kubernetes ingestion, access-path analysis, log correlation, detection validation and audit trail.
 
 ---
 
